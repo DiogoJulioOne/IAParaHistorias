@@ -1,6 +1,8 @@
 package br.com.iaparahistorias
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelAndJoin
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -71,12 +73,31 @@ class GitHubUpdatesTest {
         Unit
     }
 
+    @Test fun cancellationStopsTheNetworkRead() = kotlinx.coroutines.runBlocking {
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val client = GitHubUpdates(OkHttpClient.Builder().addInterceptor { chain ->
+            entered.countDown()
+            while (!chain.call().isCanceled()) Thread.sleep(5)
+            throw java.io.IOException("cancelado")
+        }.build())
+        val file = File.createTempFile("download", ".part")
+        try {
+            val job = launch { client.download("teste", release, file) {} }
+            kotlinx.coroutines.yield()
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertTrue(job.isCancelled)
+        } finally { file.delete() }
+        Unit
+    }
+
     @Test fun errorsNeverDisplayServerBody() = runBlocking {
         for (status in listOf(401, 403, 404, 429, 500)) {
             val client = api { _, response -> response.code(status).body("privado".toResponseBody()).build() }
             val error = runCatching { client.latest("teste") }.exceptionOrNull()
             assertTrue(error is UpdateError)
             assertFalse(error!!.message.orEmpty().contains("privado"))
+            assertEquals(status in listOf(401, 403, 404), (error as UpdateError).authentication)
         }
     }
 }

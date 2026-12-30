@@ -1,8 +1,12 @@
 package br.com.iaparahistorias
 
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -12,10 +16,8 @@ import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
-internal class UpdateError(message: String) : IOException(message)
+internal class UpdateError(message: String, val authentication: Boolean = false) : IOException(message)
 
 internal data class Release(
     val name: String,
@@ -34,24 +36,25 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
 ) {
     private val repo = "https://api.github.com/repos/DiogoJulioOne/IAParaHistorias"
 
-    private suspend fun <T> fetch(request: Request, read: (Response) -> T): T =
-        suspendCancellableCoroutine { continuation ->
-            val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    continuation.resumeWithException(e)
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        continuation.resume(response.use(read))
-                    } catch (error: Exception) {
-                        continuation.resumeWithException(error)
-                    }
-                }
-            })
+    private suspend fun <T> fetch(request: Request, read: (Response) -> T): T = coroutineScope {
+        val call = client.newCall(request)
+        // O cancelamento fecha a conexão e aguarda a saída da leitura antes de limpar o arquivo.
+        val cancellation = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                call.cancel()
+            }
         }
+        try {
+            withContext(Dispatchers.IO) { call.execute().use(read) }
+        } catch (error: IOException) {
+            ensureActive()
+            throw error
+        } finally {
+            cancellation.cancel()
+        }
+    }
 
     private fun request(path: String, token: String, accept: String) = Request.Builder()
         .url("$repo/$path")
@@ -62,14 +65,16 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
 
     private fun checkStatus(response: Response) {
         if (response.code == 200) return
+        val limited = response.code == 429 || response.header("X-RateLimit-Remaining") == "0"
+        val auth = !limited && response.code in listOf(401, 403, 404)
         val message = when {
-            response.code == 429 || response.header("X-RateLimit-Remaining") == "0" ->
+            limited ->
                 "Limite do GitHub atingido. Tente mais tarde."
-            response.code in listOf(401, 403, 404) ->
-                "Verifique a validade do token e a permissão de leitura de Contents no repositório."
+            auth -> "O token pode ter expirado, sido revogado ou perdido acesso. Substitua-o em Configurações → Atualizações com permissão de leitura de Contents."
+            response.code in 500..599 -> "GitHub indisponível. Tente novamente mais tarde."
             else -> "O GitHub não pôde concluir o pedido. Tente novamente."
         }
-        throw UpdateError(message)
+        throw UpdateError(message, auth)
     }
 
     suspend fun latest(token: String): Release =
@@ -86,7 +91,7 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
             require(name.matches(Regex("[0-9]+[.][0-9]+([.][0-9]+)?")) && code > 0)
             require(apk.getString("state") == "uploaded" && size in 1..200_000_000)
             require(digest.matches(Regex("sha256:[a-f0-9]{64}")))
-            Release(name, code, json.optString("body"), apk.getLong("id"), size, digest.removePrefix("sha256:"))
+            Release(name, code, json.optString("body").ifBlank { "Sem notas de atualização." }, apk.getLong("id"), size, digest.removePrefix("sha256:"))
         }
 
     suspend fun download(token: String, release: Release, file: File, progress: (Int) -> Unit) {
@@ -118,7 +123,9 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
         file.outputStream().use { out ->
             val input = response.body!!.byteStream()
             while (true) {
-                val count = input.read(buffer)
+                val count = try { input.read(buffer) } catch (_: IOException) {
+                    throw UpdateError("Download interrompido. Verifique a conexão e tente novamente.")
+                }
                 if (count == -1) break
                 total += count
                 if (total > release.size) throw UpdateError("Tamanho inválido do APK.")

@@ -29,12 +29,23 @@ internal data class UpdateState(
     val message: String = "",
     val busy: Boolean = false,
     val ready: Boolean = false,
-    val availableVersion: String? = release?.name
+    val availableVersion: String? = release?.name,
+    val progress: Int? = null,
+    val offer: Boolean = false,
+    val autoInstall: Boolean = false,
+    val authError: Boolean = false
 )
 
-class UpdateManager(app: Application) : AndroidViewModel(app) {
-    private val store = ApiKeyStore(app, "github_updates_v1")
-    private val github = GitHubUpdates()
+class UpdateManager internal constructor(app: Application, private val github: GitHubUpdates,
+    private val store: ApiKeyStore, historyName: String = "update_history") : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, GitHubUpdates(), ApiKeyStore(app, "github_updates_v1"))
+    private val history = app.getSharedPreferences(historyName, Context.MODE_PRIVATE)
+    val lastCheck: String get() {
+        val time = history.getLong("time", 0L)
+        if (time == 0L) return "Nenhuma verificação registrada."
+        val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
+        return "$date · ${history.getString("result", "")}"
+    }
     private val folder = File(app.cacheDir, "updates")
     private val apk = File(folder, "update.apk")
     private val installed = app.packageManager.getPackageInfo(app.packageName, 0)
@@ -45,60 +56,79 @@ class UpdateManager(app: Application) : AndroidViewModel(app) {
     private var operation: Job? = null
 
     init {
-        if (configured) check()
+        if (configured) check(automatic = true)
     }
 
-    private fun run(message: String, release: Release? = null, task: suspend () -> UpdateState) {
+    private fun run(initial: UpdateState, checking: Boolean = false, task: suspend () -> UpdateState) {
         if (operation?.isActive == true) return
-        current.value = UpdateState(release, message, busy = true)
+        current.value = initial.copy(busy = true)
         operation = viewModelScope.launch {
-            current.value = try {
+            val result = try {
                 withContext(Dispatchers.IO) { task() }
             } catch (error: CancellationException) {
+                if (initial.progress != null) {
+                    current.value = UpdateState(initial.release, "Download cancelado.", offer = current.value.offer)
+                }
                 throw error
             } catch (error: Exception) {
                 val reason = when (error) {
                     is UpdateError -> error.message.orEmpty()
                     is InterruptedIOException -> "Tempo esgotado. Tente novamente."
                     is IOException -> "Falha de conexão ou de gravação. Confira a internet e o espaço livre."
-                    else -> "Não foi possível verificar a atualização. Confira o token e tente novamente."
+                    else -> "Não foi possível concluir a atualização. Tente novamente."
                 }
-                UpdateState(release, reason)
+                val auth = error is UpdateError && error.authentication
+                UpdateState(initial.release, reason, offer = initial.offer && (auth || initial.progress != null), authError = auth)
+            }
+            if (checking) {
+                history.edit().putLong("time", System.currentTimeMillis())
+                    .putString("result", result.message).apply()
+            }
+            current.value = result
+        }
+    }
+
+    fun check(newToken: String? = null, automatic: Boolean = false) =
+        run(UpdateState(message = "Verificando atualizações…", offer = automatic), checking = true) {
+            val token = newToken ?: store.read() ?: throw UpdateError("Configure o acesso ao GitHub.")
+            val release = github.latest(token)
+            if (newToken != null) store.save(newToken)
+            if (release.code > PackageInfoCompat.getLongVersionCode(installed)) {
+                UpdateState(release, "Atualização disponível.", offer = automatic)
+            } else {
+                UpdateState(message = "O aplicativo está atualizado.", availableVersion = release.name)
             }
         }
+
+    fun dismissOffer() {
+        current.value = current.value.copy(offer = false, autoInstall = false)
     }
 
-    fun check(newToken: String? = null) = run("Verificando atualizações…") {
-        val token = newToken ?: store.read() ?: throw UpdateError("Configure o acesso ao GitHub.")
-        val release = github.latest(token)
-        if (newToken != null) store.save(newToken)
-        if (release.code > PackageInfoCompat.getLongVersionCode(installed)) {
-            UpdateState(release, "Atualização disponível.")
-        } else {
-            UpdateState(message = "O aplicativo está atualizado.", availableVersion = release.name)
-        }
-    }
-
-    fun removeToken() = run("Removendo acesso…") {
+    fun removeToken() = run(UpdateState(message = "Removendo acesso…")) {
         store.remove()
         apk.delete()
         UpdateState(message = "Acesso ao GitHub removido.")
     }
 
-    fun download() {
+    fun cancelDownload() {
+        if (current.value.progress != null) operation?.cancel()
+    }
+
+    fun download(automatic: Boolean = false) {
         val release = current.value.release ?: return
-        run("Baixando…", release) {
-            folder.mkdirs()
+        run(UpdateState(release, "Baixando…", progress = 0, offer = automatic)) {
+            if (!folder.isDirectory && !folder.mkdirs()) throw IOException()
+            if (folder.usableSpace < release.size * 2) throw UpdateError("Espaço insuficiente para baixar e instalar o APK.")
             val partial = File(folder, "update.part")
             apk.delete()
             try {
                 val token = store.read() ?: throw UpdateError("Configure o acesso ao GitHub.")
                 github.download(token, release, partial) { percent ->
-                    current.value = UpdateState(release, "Baixando… $percent%", busy = true)
+                    current.value = UpdateState(release, "Baixando…", busy = true, progress = percent, offer = automatic)
                 }
-                verifyArchive(getApplication(), partial, release)
+                verifyArchive(getApplication(), partial, release, verifyDigest = false)
                 if (!partial.renameTo(apk)) throw IOException()
-                UpdateState(release, "Download verificado. Confirme a instalação.", ready = true)
+                UpdateState(release, "Download verificado. Confirme a instalação.", ready = true, autoInstall = automatic)
             } finally {
                 partial.delete()
             }
@@ -108,7 +138,7 @@ class UpdateManager(app: Application) : AndroidViewModel(app) {
     fun install() {
         val release = current.value.release ?: return
         if (!current.value.ready) return
-        run("Preparando instalação…", release) {
+        run(UpdateState(release, "Preparando instalação…")) {
             val app = getApplication<Application>()
             verifyArchive(app, apk, release)
             val installer = app.packageManager.packageInstaller
@@ -140,7 +170,20 @@ class UpdateManager(app: Application) : AndroidViewModel(app) {
 }
 
 @Suppress("DEPRECATION")
-internal fun verifyArchive(context: Context, file: File, release: Release) {
+internal fun verifyArchive(context: Context, file: File, release: Release, verifyDigest: Boolean = true) {
+    if (!file.isFile || file.length() != release.size) throw UpdateError("APK ausente ou incompleto. Baixe novamente.")
+    if (verifyDigest) {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(65536)
+            while (true) {
+                val count = input.read(buffer)
+                if (count == -1) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        if (digest.digest().toHexString() != release.digest) throw UpdateError("APK corrompido. Baixe novamente.")
+    }
     val pm = context.packageManager
     val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
         else PackageManager.GET_SIGNATURES

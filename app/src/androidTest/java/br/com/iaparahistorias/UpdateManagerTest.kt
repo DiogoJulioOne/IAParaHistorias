@@ -1,0 +1,76 @@
+package br.com.iaparahistorias
+
+import android.app.Application
+import androidx.lifecycle.viewModelScope
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.IOException
+import java.util.UUID
+
+class UpdateManagerTest {
+    private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
+
+    private fun exercise(status: Int, test: suspend (UpdateManager, () -> Int) -> Unit) = runBlocking {
+        val alias = UUID.randomUUID().toString()
+        val store = ApiKeyStore(app, alias)
+        store.save("teste")
+        var calls = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            calls++
+            assertEquals("Bearer teste", chain.request().header("Authorization"))
+            if (status == 0) throw IOException("offline")
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .message("teste").code(status).body("""{"tag_name":"v9.0","body":"Uma novidade",
+                    "assets":[{"name":"IAParaHistorias-99999.apk","id":42,"size":1024,
+                    "state":"uploaded","digest":"sha256:${"a".repeat(64)}"}]}""".toResponseBody()).build()
+        }.build()
+        val manager = withContext(Dispatchers.Main) { UpdateManager(app, GitHubUpdates(client), store, alias) }
+        try {
+            withTimeout(10000) {
+                manager.state.first { !it.busy }
+                test(manager) { calls }
+            }
+        } finally {
+            manager.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            store.remove()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+
+    @Test fun automaticOfferAndManualCheck() = exercise(200) { manager, calls ->
+        assertEquals(1, calls())
+        assertTrue(manager.state.value.offer)
+        assertEquals("Uma novidade", manager.state.value.release?.notes)
+        assertTrue(manager.lastCheck.contains("disponível"))
+        withContext(Dispatchers.Main) {
+            manager.dismissOffer()
+            assertFalse(manager.state.value.offer)
+            manager.check()
+            manager.check()
+        }
+        manager.state.first { !it.busy }
+        assertFalse(manager.state.value.offer)
+        assertEquals(2, calls())
+        assertTrue(manager.configured)
+    }
+
+    @Test fun offlineIsSilent() = exercise(0) { manager, calls ->
+        assertEquals(1, calls())
+        assertFalse(manager.state.value.offer)
+        assertTrue(manager.lastCheck.contains("conexão"))
+    }
+
+    @Test fun expiredCredentialNeedsReplacement() = exercise(401) { manager, _ ->
+        assertTrue(manager.state.value.offer)
+        assertTrue(manager.state.value.authError)
+        assertTrue(manager.state.value.message.contains("Substitua"))
+        assertTrue(manager.configured)
+    }
+}

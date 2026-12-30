@@ -76,9 +76,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         restore = state?.getLong("book")?.takeIf { it > 0 }
         setContentView(R.layout.main)
-        if (state == null && updates.configured) lifecycleScope.launch {
-            val result = updates.state.first { !it.busy }
-            result.release?.let { notice("Versão ${it.name} disponível em Configurações → Atualizações.") }
+        lifecycleScope.launch {
+            updates.state.collect { showUpdateIfNeeded(it) }
         }
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { view, insets ->
             val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
@@ -279,6 +278,7 @@ class MainActivity : ComponentActivity() {
         button.textSize = 14f
         button.minimumWidth = 0
         button.minWidth = 0
+
         button.updateLayoutParams<LinearLayout.LayoutParams> { if (weight == 0f) width = dp(if (button.text.length >= 8) 96 else 78) }
     }
 
@@ -553,6 +553,7 @@ class MainActivity : ComponentActivity() {
 
         fun photo(label: String, path: String): () -> String {
             var file = path
+
             val preview = ImageView(this@MainActivity)
             fields.addView(preview, -1, dp(160))
             image(preview, file)
@@ -774,6 +775,7 @@ class MainActivity : ComponentActivity() {
             form.save.isEnabled = false
             key.isEnabled = false
             message.text = "Consultando modelos disponíveis…"
+
             operation = lifecycleScope.launch {
                 try {
                     when (val result = withContext(Dispatchers.IO) { provider.validate(value) }) {
@@ -815,7 +817,112 @@ class MainActivity : ComponentActivity() {
         else notice("Autorize a instalação pelo IAParaHistorias para continuar.")
     }
 
+    private var updateDialog: Dialog? = null
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) showUpdateIfNeeded(updates.state.value)
+    }
+
+    private fun showUpdateIfNeeded(state: UpdateState) {
+        if ((state.busy && state.progress == null) || !hasWindowFocus() || isFinishing || isDestroyed || updateDialog != null) return
+        if (state.autoInstall) {
+            updates.dismissOffer()
+            requestInstallation()
+            return
+        }
+        if (!state.offer) return
+        if (state.authError) {
+            updates.dismissOffer()
+            AlertDialog.Builder(this).setTitle("Acesso ao GitHub")
+                .setMessage(state.message)
+                .setNegativeButton("Mais tarde", null)
+                .setPositiveButton("Substituir token") { _, _ -> updateOptions() }
+                .show()
+            return
+        }
+        val release = state.release ?: return
+        val dialog = Dialog(this, R.style.App)
+        updateDialog = dialog
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(16))
+            setBackgroundResource(R.drawable.panel)
+        }
+        fun label(value: String, size: Float = 17f) = TextView(this).apply {
+            text = value
+            textSize = size
+            setTextColor(getColor(R.color.ink))
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        panel.addView(label("Nova atualização disponível", 21f).apply {
+            setTypeface(Typeface.SERIF, Typeface.BOLD)
+        })
+        panel.addView(label("Versão instalada ${updates.version}\nNova versão disponível ${release.name}"))
+        panel.addView(ScrollView(this).apply {
+            addView(label(release.notes))
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        panel.addView(progress, -1, dp(16))
+        val status = label("")
+        panel.addView(status)
+        val accept = panel.button("Atualizar agora") { updates.download(automatic = true) }
+        accept.setBackgroundResource(R.drawable.primary)
+        accept.setTextColor(getColor(R.color.on_action))
+        val later = panel.button("Mais tarde") {
+            if (updates.state.value.progress != null) updates.cancelDownload()
+            else dialog.dismiss()
+        }
+        dialog.setContentView(panel)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * .92).toInt(),
+            (resources.displayMetrics.heightPixels * .68).toInt())
+        val task = lifecycleScope.launch {
+            updates.state.collect { result ->
+                if (result.autoInstall) {
+                    dialog.dismiss()
+                    return@collect
+                }
+                val percent = result.progress
+                progress.isVisible = percent != null
+                progress.progress = percent ?: 0
+                status.text = if (percent != null) "Baixando… $percent%" else result.message
+                status.isVisible = true
+                accept.isVisible = !result.busy && !result.authError
+                later.text = if (percent != null) "Cancelar download" else "Mais tarde"
+            }
+        }
+        dialog.setOnDismissListener {
+            task.cancel()
+            updateDialog = null
+            if (updates.state.value.autoInstall) {
+                window.decorView.post { showUpdateIfNeeded(updates.state.value) }
+            }
+            if (!isChangingConfigurations && !updates.state.value.autoInstall) {
+                updates.dismissOffer()
+                updates.cancelDownload()
+            }
+        }
+    }
+
+    private fun requestInstallation() {
+        if (packageManager.canRequestPackageInstalls()) {
+            updates.install()
+            return
+        }
+        try {
+            permission.launch(android.content.Intent(
+                android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:$packageName")
+            ))
+        } catch (_: android.content.ActivityNotFoundException) {
+            notice("Permita a instalação de apps desconhecidos nas configurações do Android.")
+        }
+    }
+
     private fun updateOptions() {
+        updates.dismissOffer()
         val form = Form("Atualizações")
         form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         form.note("Versão instalada ${updates.version}")
@@ -840,6 +947,8 @@ class MainActivity : ComponentActivity() {
             setPadding(0, dp(12), 0, dp(12))
         }
         form.fields.addView(status)
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        form.fields.addView(progress, -1, dp(18))
         val check = form.fields.button("Verificar atualizações") {
             val value = token.text.toString().trim()
             if (value.isNotEmpty()) {
@@ -856,19 +965,24 @@ class MainActivity : ComponentActivity() {
         val collection = lifecycleScope.launch {
             updates.state.collect { state ->
                 status.text = buildString {
+                    append("Última verificação\n${updates.lastCheck}\n\n")
                     append(state.message)
+                    state.progress?.let { append(" $it%") }
                     state.availableVersion?.let { append("\n\nVersão disponível $it") }
                     state.release?.let {
                         append("\n\nNovidades\n${it.notes}")
                     }
                 }
+                progress.isVisible = state.progress != null
+                progress.progress = state.progress ?: 0
                 check.isEnabled = !state.busy
                 token.isEnabled = !state.busy
                 token.hint = if (updates.configured) "Token salvo. Preencha para substituir." else ""
                 remove.isEnabled = !state.busy
                 remove.isVisible = updates.configured
-                form.save.isEnabled = !state.busy
+                form.save.isEnabled = !state.busy || state.progress != null
                 form.save.text = when {
+                    state.progress != null -> "Cancelar download"
                     state.ready -> "Instalar atualização"
                     state.release != null -> "Baixar atualização"
                     else -> "Voltar"
@@ -879,19 +993,10 @@ class MainActivity : ComponentActivity() {
         form.save.setOnClickListener {
             val state = updates.state.value
             when {
+                state.progress != null -> updates.cancelDownload()
                 state.release == null -> form.dialog.dismiss()
                 !state.ready -> updates.download()
-                packageManager.canRequestPackageInstalls() -> updates.install()
-                else -> {
-                    try {
-                        permission.launch(android.content.Intent(
-                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            android.net.Uri.parse("package:$packageName")
-                        ))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        notice("Permita a instalação de apps desconhecidos nas configurações do Android.")
-                    }
-                }
+                else -> requestInstallation()
             }
         }
     }
@@ -934,6 +1039,7 @@ class MainActivity : ComponentActivity() {
         }
         val model = select("Modelo de escrita e conversa", "model")
         form.note("Usado nas aberturas, conversas, continuações e tarefas de escrita dos três modos.")
+
         val memory = select("Modelo de memória", "memory")
         form.note("Usado somente quando você escolhe a tarefa Memória na Coautora. Ele sugere registros para sua revisão. A busca local nas histórias funciona sem IA.")
         val limit = form.field("Contexto em caracteres", prefs.getInt("limit", 16000).toString())
@@ -1173,6 +1279,7 @@ class MainActivity : ComponentActivity() {
         if (item.text.isBlank()) {
             AlertDialog.Builder(this).setMessage(item.status).setNeutralButton("Tentar novamente") { _, _ ->
                 val previous = items.filterIsInstance<Entry>().lastOrNull { it.id < item.id && it.title == "Você" }
+
                 if (previous != null && item.parent == 0L) vm.ask(current, previous.text, previous.status, wordCount() ?: return@setNeutralButton, viewer = if (current.mode == IMMERSIVE) item.audience else "")
                 else notice("Abra o capítulo e envie a solicitação novamente.")
             }.setPositiveButton("Excluir") { _, _ ->
