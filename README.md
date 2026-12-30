@@ -1,12 +1,12 @@
-# IAParaHistorias 2.6
+# IAParaHistorias 3.1.2
 
 O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona por HTTPS diretamente com o Gemini. A biblioteca, as memórias e os capítulos ficam no celular. O computador só é necessário para desenvolver ou compilar o app.
 
 ## Instalação e teste
 
 1. Instale o APK em `app/build/outputs/apk/debug/app-debug.apk` sobre a versão anterior com a mesma assinatura. Mantenha a instalação existente para preservar as histórias e a chave.
-2. Abra **Configurações → Gemini direto**. Se o app indicar que a chave está salva, use-a normalmente. Para configurar uma chave ausente, preencha o campo protegido e toque em **Validar e salvar**.
-3. O chat usa o modelo selecionado em **Modelo de escrita e conversa**. A escolha de modelo em **Gemini direto** também é salva ao tocar em **Testar geração**. O modelo de memória é independente.
+2. Na tela inicial, toque em **Conectar Gemini** para cadastrar, substituir ou corrigir a chave. Preencha o campo protegido e toque em **Validar e salvar**.
+3. Em **Configurações**, selecione os modelos de escrita e conversa e de memória de forma independente.
 4. Desconecte o USB, desligue o computador e ative os dados móveis. Crie uma história com um ponto de partida próprio. A abertura começa automaticamente. Envie uma mensagem e, após receber a resposta, encerre o app. Reabra a obra e envie `continue`.
 5. Se a abertura falhar, toque no cartão e escolha **Tentar novamente**. O app preserva a história. Em caso de indisponibilidade, escolha outro modelo disponível nas configurações.
 

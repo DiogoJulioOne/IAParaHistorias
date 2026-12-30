@@ -1,7 +1,7 @@
 package br.com.iaparahistorias
 
 fun failureMessage(reason: Failure) = when (reason) {
-        Failure.MISSING_KEY -> "Configure sua chave em Configurações → Chave da API do Gemini."
+        Failure.MISSING_KEY -> "Na tela inicial, toque em Conectar Gemini para configurar a chave."
         Failure.INVALID_KEY -> "Chave inválida. Confira a chave no Google AI Studio."
         Failure.PERMISSION -> "Este projeto não tem permissão para usar o Gemini."
         Failure.MODEL -> "Modelo indisponível. Valide a chave para consultar as alternativas."

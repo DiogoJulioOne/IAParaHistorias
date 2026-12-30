@@ -1082,11 +1082,6 @@ class MainActivity : ComponentActivity() {
     private fun settings() {
         val form = Form("Configurações")
         val prefs = vm.preferences
-        form.fields.button("Chave da API do Gemini") {
-            form.dialog.dismiss()
-            geminiKey()
-        }
-        form.note("Permite gerar textos e consultar modelos. A chave fica protegida neste aparelho. A biblioteca funciona offline.")
         form.fields.button("Aparência") {
             AlertDialog.Builder(this).setTitle("Aparência").setSingleChoiceItems(
                 arrayOf("Pergaminho Antigo", "Sombrio Moderno"), if (dark) 1 else 0
