@@ -927,12 +927,14 @@ class MainActivity : ComponentActivity() {
             updates.state.collect { state ->
                 status.text = buildString {
                     append(state.message)
+                    state.availableVersion?.let { append("\n\nVersão disponível $it") }
                     state.release?.let {
-                        append("\n\nVersão disponível ${it.name}\n\nNovidades\n${it.notes}")
+                        append("\n\nNovidades\n${it.notes}")
                     }
                 }
                 check.isEnabled = !state.busy
                 token.isEnabled = !state.busy
+                token.hint = if (updates.configured) "Token salvo. Preencha para substituir." else ""
                 remove.isEnabled = !state.busy
                 remove.isVisible = updates.configured
                 form.save.isEnabled = !state.busy
@@ -1062,8 +1064,8 @@ class MainActivity : ComponentActivity() {
         order?.inputType = InputType.TYPE_CLASS_NUMBER
         val photo = if (character) form.photo("Imagem", old.image) else null
         val data = if (character && old.text.isNotEmpty()) JSONObject(old.text) else JSONObject()
-        val attributes = if (character) profile.associateWith { form.field(it, data.optString(it), 2) } else emptyMap()
 
+        val attributes = if (character) profile.associateWith { form.field(it, data.optString(it), 2) } else emptyMap()
         val body = if (!character) form.field("Conteúdo", old.text, 6) else null
         if (old.id != 0L) {
             form.delete { lifecycleScope.launch { vm.db.remove(old) } }

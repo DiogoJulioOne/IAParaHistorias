@@ -28,7 +28,8 @@ internal data class UpdateState(
     val release: Release? = null,
     val message: String = "",
     val busy: Boolean = false,
-    val ready: Boolean = false
+    val ready: Boolean = false,
+    val availableVersion: String? = release?.name
 )
 
 class UpdateManager(app: Application) : AndroidViewModel(app) {
@@ -74,7 +75,7 @@ class UpdateManager(app: Application) : AndroidViewModel(app) {
         if (release.code > PackageInfoCompat.getLongVersionCode(installed)) {
             UpdateState(release, "Atualização disponível.")
         } else {
-            UpdateState(message = "O aplicativo está atualizado.")
+            UpdateState(message = "O aplicativo está atualizado.", availableVersion = release.name)
         }
     }
 

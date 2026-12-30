@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   android:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && github.event.repository.private && github.repository == 'DiogoJulioOne/IAParaHistorias'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -49,10 +49,13 @@ jobs:
           sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
           python3 - <<'PY'
           import json, os, re, subprocess
-          releases = json.loads(subprocess.check_output(['gh', 'api', 'repos/' + os.environ['GH_REPO'] + '/releases?per_page=100']))
+          pages = json.loads(subprocess.check_output([
+              'gh', 'api', '--paginate', '--slurp', 'repos/' + os.environ['GH_REPO'] + '/releases?per_page=100'
+          ]))
+          releases = [item for page in pages for item in page]
           code, name = 9, '2.7'
           for release in releases:
-              if release['draft'] or release['prerelease']:
+              if release['prerelease']:
                   continue
               for asset in release['assets']:
                   match = re.fullmatch(r'IAParaHistorias-(\d+)\.apk', asset['name'])
@@ -71,7 +74,7 @@ jobs:
               print(f'TAG=v{name}', file=env)
           PY
       - name: Compilar e testar
-        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+        run: bash gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:assembleDebugAndroidTest
       - name: Habilitar aceleração do emulador
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -97,11 +100,23 @@ jobs:
           tools="$ANDROID_HOME/build-tools/36.0.0"
           "$tools/apksigner" sign --ks "$key" --ks-key-alias androiddebugkey \
             --ks-pass env:ANDROID_KEY_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
-            --out "$APK" app/build/outputs/apk/debug/app-debug.apk
+            --out "$APK" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/zipalign" -c -P 16 4 "$APK"
           "$tools/apksigner" verify --print-certs "$APK" | grep -Fx \
             'Signer #1 certificate SHA-256 digest: cb6d17c797c650b7c551ab17dedf900c6f9b09c31fe107a4737968516aae02bf'
           "$tools/aapt" dump badging "$APK" | grep -F "package: name='br.com.iaparahistorias' versionCode='$ORG_GRADLE_PROJECT_releaseCode' versionName='$ORG_GRADLE_PROJECT_releaseName'"
+          if "$tools/aapt" dump badging "$APK" | grep -q '^application-debuggable'; then exit 1; fi
           sha256sum "$APK" > "$APK.sha256"
+      - name: Disponibilizar compilação manual
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: IAParaHistorias-${{ env.TAG }}
+          path: |
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
+          if-no-files-found: error
+          retention-days: 1
       - name: Publicar versão privada
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,6 +135,6 @@ jobs:
           fi
           gh release create "$TAG" "$APK" "$APK.sha256" --draft --target "$GITHUB_SHA" \
             --title "IAParaHistorias $TAG" --notes "$notes"
-          digest=$(gh api "repos/$GH_REPO/releases" --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$APK\") | .digest")
+          digest=$(gh api "repos/$GH_REPO/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.name == \"$APK\") | .digest")
           test "$digest" = "sha256:$(cut -d' ' -f1 "$APK.sha256")"
           gh release edit "$TAG" --draft=false --latest
