@@ -8,6 +8,13 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+internal data class GenerationTiming(
+    val contextChars: Int,
+    val preparationMs: Long,
+    val firstFragmentMs: Long?,
+    val totalMs: Long
+)
+
 class Studio internal constructor(app: Application, val db: Library, provider: AIProvider) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db").addMigrations(migration, continuityMigration, openingMigration).build().library(),
         GeminiProvider(ApiKeyStore(app)::read))
@@ -21,9 +28,12 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
     val books = db.books().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val preferences = app.getSharedPreferences("configuracao", 0)
     val lastContext = mutableMapOf<Long, String>()
+    internal val timings = mutableMapOf<Long, GenerationTiming>()
     val running = MutableStateFlow(false)
     private val writes = Mutex()
     private var generation: Job? = null
+    private var generatingBook: Long? = null
+    val responseWords get() = preferences.getInt("responseWords", 1500).coerceIn(1, 30000)
 
 
     private val recovered = viewModelScope.launch { db.recoverInterrupted() }
@@ -36,7 +46,7 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
                 recovered.join()
                 val saved = db.createStory(book, universe, player, modelFor(OPENING))
                 onCreated(saved)
-                ask(saved, "Inicie a história com os dados cadastrados.", OPENING, 350,
+                ask(saved, "Inicie a história com os dados cadastrados.", OPENING, responseWords,
                     viewer = if (saved.mode == IMMERSIVE) PUBLIC else "", initial = true)
             } finally {
                 if (activeId == null) running.value = false
@@ -50,6 +60,23 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
 
     @Volatile private var activeId: String? = null
 
+    fun continueStory(book: Book, viewer: String = "") {
+        ask(book, "Continue de onde paramos.", CHAT, responseWords, viewer = viewer)
+    }
+
+    suspend fun deleteBook(book: Book) {
+        if (generatingBook == book.id) {
+            val pending = generation
+            cancel()
+            pending?.join()
+        }
+        writes.withLock {
+            db.removeBook(book)
+            lastContext.remove(book.id)
+            timings.remove(book.id)
+        }
+    }
+
     fun cancel() {
         activeId = null
         generation?.cancel()
@@ -60,9 +87,14 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
         if ((running.value && !initial) || prompt.isBlank()) return
         val id = java.util.UUID.randomUUID().toString()
         activeId = id
+        generatingBook = book.id
         running.value = true
         val model = modelFor(mode)
         generation = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val started = android.os.SystemClock.elapsedRealtime()
+            var prepared = 0L
+            var first: Long? = null
+            var contextSize = 0
             var response: Entry? = null
             var base: SceneState? = null
             val text = StringBuilder()
@@ -71,7 +103,10 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
             try {
                 recovered.join()
                 val candidates = writes.withLock {
-                    val snapshot = db.candidates(book.id, prompt, viewer)
+                    if (db.book(book.id) == null) return@launch
+                    val snapshot = withContext(Dispatchers.Default) {
+                        db.candidates(book.id, prompt, viewer, opening = mode == OPENING)
+                    }
                     base = snapshot.state
                     if (target != 0L) requireNotNull(db.get(book.id, target))
                     val audience = viewer.ifBlank { PUBLIC }
@@ -93,6 +128,8 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
                         preferences.getString("writing", "").orEmpty())
                 }
                 lastContext[book.id] = turn.context
+                contextSize = turn.context.length
+                prepared = android.os.SystemClock.elapsedRealtime() - started
                 val stream = GenerationStream(id, candidates.state)
                 var last = 0L
                 turn.events.collect { event ->
@@ -101,9 +138,11 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
                     val chunk = stream.receive(id, event)
                     if (chunk.isNotEmpty()) {
                         text.append(chunk)
-                        if (System.currentTimeMillis() - last > 120) {
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (first == null && chunk.isNotBlank()) first = now - started
+                        if (last == 0L || now - last >= 250) {
                             db.save(response!!.copy(text = text.toString()))
-                            last = System.currentTimeMillis()
+                            last = now
                         }
                     }
                 }
@@ -129,6 +168,9 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
                             db.finish(base!!, item.copy(text = text.toString(), status = finalStatus), patch) { activeId == id && finalStatus == SUGGESTION }
                         }
                     } finally {
+                        timings[book.id] = GenerationTiming(contextSize, prepared, first,
+                            android.os.SystemClock.elapsedRealtime() - started)
+                        generatingBook = null
                         activeId = null
                         running.value = false
                     }

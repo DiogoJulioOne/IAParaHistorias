@@ -31,11 +31,20 @@
         <LinearLayout android:id="@+id/tasks" android:layout_width="match_parent" android:layout_height="wrap_content">
             <Spinner android:id="@+id/mode" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp"/>
             <EditText android:id="@+id/words" android:layout_width="110dp" android:layout_height="wrap_content"
-                android:inputType="number" android:hint="Palavras" android:text="1500"/>
+                android:inputType="number" android:hint="Palavras" android:contentDescription="Tamanho da resposta em palavras"/>
         </LinearLayout>
         <EditText android:id="@+id/prompt" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:background="@drawable/field" android:padding="12dp" android:minHeight="48dp"
             android:hint="Converse com a coautora…" android:maxLines="4" android:inputType="textMultiLine|textCapSentences"/>
     </LinearLayout>
-    <Button android:id="@+id/action" style="@style/Primary"/>
+    <TextView android:id="@+id/processing" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:padding="6dp" android:textColor="@color/ink"
+        android:accessibilityLiveRegion="polite" android:visibility="gone"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+        <Button android:id="@+id/continueStory" style="@style/Primary" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_marginEnd="6dp" android:text="CONTINUAR"
+            android:visibility="gone"/>
+        <Button android:id="@+id/action" style="@style/Primary" android:layout_width="0dp"
+            android:layout_weight="1"/>
+    </LinearLayout>
 </LinearLayout>

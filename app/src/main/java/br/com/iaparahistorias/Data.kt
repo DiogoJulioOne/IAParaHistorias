@@ -91,6 +91,7 @@ abstract class Library {
     @Transaction
     open suspend fun saveBook(book: Book): Long {
         val before = book(book.id)
+        require(book.id == 0L || before != null) { "História excluída" }
         val id = putBook(book)
         if (before == null) putState(SceneState(id))
         else if (before.copy(updated = book.updated) != book) {
@@ -226,18 +227,24 @@ abstract class Library {
 
     @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin
         FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND status!='Descartada'
-        AND (kind!='Capítulos' OR status='Oficial') AND kind!='Versão'
-        AND (:viewer='' OR (category!='Desconhece' AND ((audience=:viewer AND (kind!='Personagens' OR :viewer!='Público')) OR
+        AND (kind!='Capítulos' OR status='Oficial') AND kind NOT IN ('Versão','Conversa')
+        AND (:viewer='' OR (category!='Desconhece' AND ((:opening AND kind='Personagens' AND audience='Público') OR (audience=:viewer AND (kind!='Personagens' OR :viewer!='Público')) OR
         (audience='Público' AND kind NOT IN ('Personagens','Meu personagem','Diário','Pertences','Conversa')))))
         ORDER BY Entry.id DESC,Passage.rowid DESC""")
-    protected abstract suspend fun passages(book: Long, viewer: String): List<Hit>
+    protected abstract suspend fun passages(book: Long, viewer: String, opening: Boolean): List<Hit>
+
+    @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin
+        FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND kind='Meu personagem'
+        AND status!='Descartada' AND category!='Desconhece' AND audience='Jogador'
+        ORDER BY Entry.id DESC,Passage.rowid DESC""")
+    protected abstract suspend fun playerPassages(book: Long): List<Hit>
 
     @Query("""SELECT DISTINCT owner FROM SearchText JOIN Passage ON Passage.rowid=SearchText.rowid
         JOIN Entry ON Entry.id=owner WHERE book=:book AND SearchText MATCH :terms""")
     protected abstract suspend fun lexical(book: Long, terms: String): List<Long>
 
     @Transaction
-    open suspend fun candidates(id: Long, prompt: String, viewer: String = ""): Candidates {
+    open suspend fun candidates(id: Long, prompt: String, viewer: String = "", opening: Boolean = false): Candidates {
         val book = requireNotNull(book(id))
         val state = requireNotNull(state(id))
         val active = state.activeChapterId?.let { get(id, it) }?.takeIf {
@@ -246,8 +253,9 @@ abstract class Library {
         val terms = Recall.terms(prompt).take(32)
         val owners = if (terms.isEmpty()) emptySet() else lexical(book.id,
             terms.joinToString(" OR ") { "\"$it\"" }).toSet()
-        val hits = passages(book.id, viewer).filter { it.kind != CHAT && it.owner != active?.id }
-        val player = if (book.mode == IMMERSIVE) passages(id, PLAYER_ONLY).filter { it.kind == PLAYER } else emptyList()
+        val hits = passages(book.id, viewer, opening).filter { it.owner != active?.id }
+        val player = if (book.mode == IMMERSIVE) playerPassages(id) else emptyList()
+
         val ranked = Recall.rank(prompt, hits)
         val recent = hits.filter { it.status in facts }
             .distinctBy { it.owner }.take(20)

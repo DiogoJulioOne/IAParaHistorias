@@ -38,7 +38,7 @@ class NarrativeEngineTest {
         val studio = Studio(app, room.library(), provider)
         try { withTimeout(20000) { test(studio, provider) } }
         finally {
-            studio.viewModelScope.cancel()
+            studio.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
             room.close()
             app.deleteDatabase(path)
         }
@@ -73,9 +73,19 @@ class NarrativeEngineTest {
                 IMMERSIVE -> assertTrue(request.instructions.contains("Nunca decida ações"))
             }
             val before = studio.db.state(saved.id)
-            withContext(Dispatchers.Main) { studio.ask(saved, "continue", CHAT, 300) }
+            withContext(Dispatchers.Main) {
+                studio.continueStory(saved)
+                studio.continueStory(saved)
+            }
             studio.running.first { !it }
-            assertTrue(provider.requests.last().prompt.contains(opening.text))
+            val continued = provider.requests.last()
+            assertTrue(continued.prompt.contains(opening.text))
+            assertTrue(continued.instructions.contains("Continue a partir"))
+            assertTrue(continued.instructions.contains("${studio.responseWords} palavras"))
+            assertEquals(request.model, continued.model)
+            val timing = studio.timings.getValue(saved.id)
+            assertTrue(timing.contextChars > 0)
+            assertTrue(timing.firstFragmentMs!! in timing.preparationMs..timing.totalMs)
             assertEquals(before, studio.db.state(saved.id))
             assertEquals(3, studio.db.entries(saved.id, CHAT).first().size)
         }
@@ -117,6 +127,77 @@ class NarrativeEngineTest {
         assertEquals(first.id, studio.db.opening(saved.id)!!.id)
         assertEquals(SUGGESTION, studio.db.opening(saved.id)!!.status)
         assertEquals(2, provider.requests.size)
+    }
+
+    @Test fun deleteDuringOpeningIsIsolated() = exercise { studio, provider ->
+        val other = create(studio, NARRATOR)
+        studio.running.first { !it }
+        val before = studio.db.all(other.id)
+        provider.hold = CompletableDeferred()
+        val victim = create(studio, IMMERSIVE)
+        val db = studio.db
+        db.entries(victim.id, CHAT).first { it.singleOrNull()?.text == "Primeiro trecho" }
+        for (kind in listOf(CHAPTER, CHARACTER, MEMORY, PLAN, SCENE, DIARY)) {
+            db.save(Entry(book = victim.id, kind = kind, title = "Registro", text = "Exclusivo"))
+        }
+        withContext(Dispatchers.Main) { studio.deleteBook(victim) }
+        provider.hold!!.complete(Unit)
+        assertNull(db.book(victim.id))
+        assertNull(db.state(victim.id))
+        assertTrue(db.all(victim.id).isEmpty())
+        assertFalse(studio.running.value)
+        assertNull(studio.lastContext[victim.id])
+        assertEquals(before, db.all(other.id))
+        assertTrue(runCatching { db.saveBook(victim) }.isFailure)
+        assertNull(db.book(victim.id))
+    }
+
+    @Test fun lengthAndMemoryUseIndependentSettings() = exercise { studio, provider ->
+        val prefs = studio.preferences
+        val previous = prefs.all
+        try {
+            prefs.edit().putInt("font", 27).putInt("responseWords", 725)
+                .putString("memory", ALTERNATIVE).putString("directModel", GEMINI).commit()
+            val saved = create(studio, AUTHOR)
+            studio.running.first { !it }
+            assertTrue(provider.requests.last().instructions.contains("725 palavras"))
+            assertEquals(GEMINI, provider.requests.last().model)
+            withContext(Dispatchers.Main) { studio.ask(saved, "Sugira uma ficha", MEMORY, 725) }
+            studio.running.first { !it }
+            assertEquals(ALTERNATIVE, provider.requests.last().model)
+            prefs.edit().putInt("font", 16).commit()
+            withContext(Dispatchers.Main) { studio.continueStory(saved) }
+            studio.running.first { !it }
+            assertEquals(GEMINI, provider.requests.last().model)
+            assertTrue(provider.requests.last().instructions.contains("725 palavras"))
+            assertEquals(16, prefs.getInt("font", 0))
+        } finally {
+            val editor = prefs.edit()
+            for (key in listOf("font", "responseWords", "memory", "directModel")) {
+                when (val old = previous[key]) {
+                    is Int -> editor.putInt(key, old)
+                    is String -> editor.putString(key, old)
+                    else -> editor.remove(key)
+                }
+            }
+            editor.commit()
+        }
+    }
+
+    @Test fun openingUsesPublicCastAndPlanning() = exercise { studio, provider ->
+        val db = studio.db
+        val saved = db.createStory(book(IMMERSIVE), "Porto", null, GEMINI)
+        db.save(Entry(book = saved.id, kind = CHARACTER, title = "Lia", text = "Guarda do porto", status = "Aprovada"))
+        db.save(Entry(book = saved.id, kind = CHARACTER, title = "Segredo", text = "Infiltrado", audience = PRIVATE))
+        db.save(Entry(book = saved.id, kind = PLAN, text = "Partir amanhã"))
+        db.recoverInterrupted()
+        withContext(Dispatchers.Main) { studio.ask(saved, "Inicie", OPENING, 250, viewer = PUBLIC) }
+        studio.running.first { !it }
+        val request = provider.requests.single()
+        assertTrue(request.prompt.contains("Guarda do porto"))
+        assertTrue(request.prompt.contains("Plano futuro"))
+        assertFalse(request.prompt.contains("Infiltrado"))
+        assertTrue(request.instructions.contains("Nunca decida ações"))
     }
 
     @Test fun contextIsScopedAndBounded() = exercise { studio, _ ->

@@ -95,6 +95,8 @@ class MainActivity : ComponentActivity() {
         findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         query.doAfterTextChanged { render() }
         setupHome()
+        if (state == null) offerGeminiKey()
+        words.setText(vm.responseWords.toString())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
@@ -248,7 +250,14 @@ class MainActivity : ComponentActivity() {
             listOf("Todos", "Aprovada", SUGGESTION, "Corrigida").forEach { label ->
                 tabs.button(label) { query.setText(if (label == "Todos") "" else label) }
             }
-            tabs.button("Contexto") { read("Contexto recuperado", vm.lastContext[next.id] ?: "Envie uma mensagem primeiro.") }
+            tabs.button("Contexto") {
+                val timing = vm.timings[next.id]?.let {
+                    val first = it.firstFragmentMs?.let { ms -> "$ms ms" } ?: "sem texto"
+                    "Contexto: ${it.contextChars} caracteres · Preparação: ${it.preparationMs} ms\n" +
+                        "Primeiro trecho: $first · Tempo total: ${it.totalMs} ms\n\n"
+                }.orEmpty()
+                read("Contexto recuperado", timing + (vm.lastContext[next.id] ?: "Envie uma mensagem primeiro."))
+            }
         } else {
             next.sections().forEach { name ->
                 val button = tabs.button(name) { navigate(book, name) }
@@ -278,6 +287,7 @@ class MainActivity : ComponentActivity() {
         val form = Form(when (current.mode) {
             AUTHOR -> "Opções da obra"
             NARRATOR -> "Opções da narrativa"
+
             else -> "Opções da aventura"
         })
         form.note(current.title)
@@ -348,6 +358,18 @@ class MainActivity : ComponentActivity() {
     private fun updateAction() {
         val current = book
         val busy = vm.running.value
+        val chatting = current != null && section == CHAT
+        val continueButton = findViewById<Button>(R.id.continueStory)
+        continueButton.isVisible = chatting
+        continueButton.isEnabled = !busy
+        val processing = findViewById<TextView>(R.id.processing)
+        processing.isVisible = chatting && busy
+        processing.text = "A IA está elaborando a resposta…"
+        continueButton.setOnClickListener {
+            if (current == null || vm.running.value || wordCount() == null) return@setOnClickListener
+            val viewer = if (current.mode == IMMERSIVE) perspective.ifBlank { PUBLIC } else ""
+            vm.continueStory(current, viewer)
+        }
         action.isVisible = !home
         action.text = when {
             current == null -> "+ Nova história"
@@ -380,6 +402,7 @@ class MainActivity : ComponentActivity() {
             notice("Escolha de 1 a 30.000 palavras.")
             return null
         }
+        vm.preferences.edit().putInt("responseWords", count).apply()
         return count
     }
 
@@ -430,8 +453,10 @@ class MainActivity : ComponentActivity() {
                         cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(item.mode)])
                     }
                     card.setOnClickListener { navigate(item); if (item.mode == AUTHOR) options() }
+                    card.setOnLongClickListener { editBook(item); true }
                 }
                 is Entry -> {
+                    card.setOnLongClickListener(null)
                     name.text = if (item.kind == CHAPTER) "${item.number}. ${item.title}" else item.title
                     info.text = listOf(item.category, item.status, item.usage).filter { it.isNotBlank() }.joinToString(" · ")
                     body.text = if (item.category == OPENING && item.status != SUGGESTION && item.status != "Gerando") "Toque para tentar novamente" else if (item.kind in listOf(CHARACTER, PLAYER)) JSONObject(item.text).optString("Personalidade") else item.text
@@ -442,6 +467,7 @@ class MainActivity : ComponentActivity() {
             card.setBackgroundResource(if (item is Entry && item.kind == CHAT) {
                 if (item.title == "Você") R.drawable.user else R.drawable.ai
             } else R.drawable.panel)
+            if (item is Entry) body.textSize = vm.preferences.getInt("font", 19).toFloat()
             body.maxLines = if (book != null && section == CHAT) Int.MAX_VALUE else 4
             body.ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -541,9 +567,12 @@ class MainActivity : ComponentActivity() {
             return { file }
         }
 
-        fun delete(run: () -> Unit) {
+        fun delete(story: Book? = null, run: () -> Unit) {
             tools.button("Excluir") {
-                AlertDialog.Builder(this@MainActivity).setTitle("Excluir definitivamente?")
+                val confirmation = AlertDialog.Builder(this@MainActivity).setTitle("Excluir definitivamente?")
+
+                if (story != null) confirmation.setMessage("A exclusão de “${story.title}” é permanente. Todos os capítulos, personagens, memórias, planos, conversas e revisões desta história serão apagados.")
+                confirmation
                     .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
                         onClose = {}
                         dialog.dismiss()
@@ -573,11 +602,12 @@ class MainActivity : ComponentActivity() {
             "Escolha o nome que identificará sua história na biblioteca.")
         var selected = old?.mode ?: filter.ifBlank { AUTHOR }
         form.note("Modo narrativo")
+        form.note("Escolha quem conduz a história e quem controla os personagens.")
         if (old == null) {
-            form.note("Autor\nA inteligência artificial atua como sua coautora, ajudando a desenvolver capítulos, personagens, diálogos e ideias. Você mantém o controle criativo da história.")
-            form.note("Narrador\nA inteligência artificial conduz a narrativa, desenvolve acontecimentos e interpreta os personagens. Você pode orientar os rumos da história enquanto a narrativa avança.")
+            form.note("Autor\nA inteligência artificial atua como sua coautora, ajudando a desenvolver capítulos, personagens, diálogos e ideias. Só você decide quais sugestões se tornam oficiais.")
+            form.note("Narrador\nA inteligência artificial conduz a narrativa, desenvolve acontecimentos e interpreta os personagens. Ela desenvolve os acontecimentos a partir do contexto e das suas orientações.")
 
-            form.note("Imersivo\nVocê assume o papel de um personagem dentro da história. A inteligência artificial interpreta o universo, os demais personagens e as consequências das suas decisões.")
+            form.note("Imersivo\nVocê assume o papel de um personagem dentro da história. A IA conduz o mundo, os acontecimentos e os demais personagens. Somente você determina as ações, falas, pensamentos, sentimentos e decisões do seu personagem.")
             val row = LinearLayout(this)
             fields.addView(row)
             modes.forEach { label ->
@@ -638,7 +668,10 @@ class MainActivity : ComponentActivity() {
         } else {
             review.isVisible = false
             form.note("Criada em ${date(old.created)}\nAlterada em ${date(old.updated)}")
-            form.delete { lifecycleScope.launch { vm.db.removeBook(old) } }
+            form.delete(old) {
+                draft.remove(old.id)
+                lifecycleScope.launch { vm.deleteBook(old) }
+            }
             form.tools.button("Ajustes") { settings() }
         }
         form.save.setOnClickListener {
@@ -701,21 +734,19 @@ class MainActivity : ComponentActivity() {
         screen.save.setOnClickListener { screen.dialog.dismiss() }
     }
 
-    private fun directGemini() {
-        val form = Form("Gemini direto")
+    private fun geminiKey() {
+        val form = Form("Chave da API do Gemini")
         form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val store = ApiKeyStore(this)
         val provider: AIProvider = GeminiProvider(store::read)
         val prefs = vm.preferences
-        val modelKey = "directModel"
-        val previousModel = selectedModel(prefs.getString(modelKey, null) ?: prefs.getString("model", null))
-        form.note("Insira sua chave de API do Gemini para ativar a inteligência artificial. Você precisará realizar esta configuração apenas uma vez.")
+        form.note("A chave permite gerar textos com o Gemini. Ela é protegida pelo Android Keystore neste aparelho. Você pode acessar e editar suas histórias sem a chave e sem internet.")
         form.fields.button("Google AI Studio") {
             val link = android.net.Uri.parse("https://aistudio.google.com/apikey")
             try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, link)) }
             catch (_: android.content.ActivityNotFoundException) { notice("Abra aistudio.google.com/apikey no navegador.") }
         }
-        val key = form.field("Chave Gemini", "").apply {
+        val key = form.field("Chave da API do Gemini", "").apply {
             isSaveEnabled = false
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -724,159 +755,58 @@ class MainActivity : ComponentActivity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(1024))
             hint = if (store.hasKey()) "Insira uma nova chave para substituir" else "Insira a chave"
         }
-        val toggle = form.fields.button("Mostrar chave") {}
-        toggle.setOnClickListener {
-            val show = key.transformationMethod != null
-            key.transformationMethod = if (show) null else android.text.method.PasswordTransformationMethod.getInstance()
-            key.setSelection(key.length())
-            toggle.text = if (show) "Ocultar chave" else "Mostrar chave"
-        }
-        val progress = ProgressBar(this).apply { isVisible = false }
-        form.fields.addView(progress, -1, dp(40))
         val message = TextView(this).apply {
             textSize = 16f
             setTextColor(getColor(R.color.ink))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         form.fields.addView(message)
-        val modelLabel = TextView(this).apply {
-            text = "Modelo disponível"
-            textSize = 16f
-            setTextColor(getColor(R.color.ink))
-            setPadding(0, dp(10), 0, dp(4))
-        }
-        form.fields.addView(modelLabel)
-        val select = form.choice(listOf(previousModel), previousModel)
-        val defaultPrompt = "Escreva um pequeno parágrafo sobre uma cidade futurista."
-        val testPromptLabel = TextView(this).apply {
-            text = "Mensagem de teste"
-            textSize = 16f
-            setTextColor(getColor(R.color.ink))
-            setPadding(0, dp(10), 0, dp(4))
-        }
-        form.fields.addView(testPromptLabel)
-        val testPrompt = EditText(this).apply {
-            setBackgroundResource(R.drawable.field)
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            minHeight = dp(48)
-            minLines = 2
-            gravity = Gravity.TOP
-            hint = defaultPrompt
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
-                InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            setLineSpacing(5f, 1.15f)
-        }
-        form.fields.addView(testPrompt)
-        val test = form.fields.button("Testar geração") {}
-        val result = TextView(this).apply {
-            textSize = 18f
-            setTextColor(getColor(R.color.ink))
-            typeface = Typeface.SERIF
-            setPadding(0, dp(10), 0, dp(8))
-        }
-        form.fields.addView(result)
-        val remove = form.tools.button("Remover chave") {}
-        val cancel = form.tools.button("Cancelar") {}
         var operation: Job? = null
-        fun controls(busy: Boolean) {
-            val saved = store.hasKey()
-            progress.isVisible = busy
-            cancel.isVisible = busy
-            key.isEnabled = !busy
-            toggle.isEnabled = !busy
-            remove.isVisible = saved
-            remove.isEnabled = !busy && saved
-            form.save.isEnabled = !busy
-            modelLabel.isVisible = saved
-            select.isEnabled = !busy
-            select.isVisible = saved
-            testPromptLabel.isVisible = saved
-            testPrompt.isVisible = saved
-            testPrompt.isEnabled = !busy
-            test.isVisible = saved
-            test.isEnabled = !busy && saved
-        }
-        fun perform(block: suspend () -> Unit) {
-            if (operation?.isActive == true) return
-            controls(true)
-            result.text = ""
-            operation = lifecycleScope.launch {
-                try { block() }
-                catch (e: CancellationException) {
-                    message.text = "Operação cancelada."
-                    throw e
-                } catch (_: Exception) {
-                    message.text = failureMessage(Failure.STORAGE)
-                } finally { controls(false) }
-            }
-        }
         form.onClose = { operation?.cancel(); key.text.clear() }
-        cancel.setOnClickListener { operation?.cancel() }
+        form.tools.button("Voltar") { form.dialog.dismiss() }
         form.save.text = "Validar e salvar"
         form.save.setOnClickListener {
             val value = key.text.toString().trim()
-            if (value.isEmpty()) { message.text = "Insira sua chave Gemini."; return@setOnClickListener }
-            perform {
-
-                message.text = "Consultando os modelos disponíveis…"
-                when (val validation = provider.validate(value)) {
-                    is ModelResult.Error -> message.text = failureMessage(validation.reason)
-                    is ModelResult.Available -> {
-
-                        withContext(Dispatchers.IO) { store.save(value) }
-                        key.text.clear()
-                        key.hint = "Insira uma nova chave para substituir"
-                        val chosen = previousModel
-                        val options = validation.models
-                        prefs.edit().putStringSet("directAvailable", options.toSet()).apply()
-                        if (chosen in options) {
-                            select.options(options, chosen.orEmpty())
-                            message.text = "Chave validada e salva. Escolha o modelo para testar."
-                        } else {
-                            select.options(listOf("Escolha um modelo") + options)
-                            message.text = "Chave salva. O modelo anterior está indisponível. Selecione uma alternativa."
+            if (value.isBlank()) {
+                key.error = "Informe sua chave do Gemini."
+                return@setOnClickListener
+            }
+            form.save.isEnabled = false
+            key.isEnabled = false
+            message.text = "Consultando modelos disponíveis…"
+            operation = lifecycleScope.launch {
+                try {
+                    when (val result = withContext(Dispatchers.IO) { provider.validate(value) }) {
+                        is ModelResult.Error -> message.text = failureMessage(result.reason)
+                        is ModelResult.Available -> {
+                            withContext(Dispatchers.IO) { store.save(value) }
+                            prefs.edit().putStringSet("directAvailable", result.models.toSet()).apply()
+                            val chosen = selectedModel(prefs.getString("directModel", null) ?: prefs.getString("model", null))
+                            notice(if (chosen in result.models) "Chave salva." else
+                                "Chave salva. Escolha um modelo disponível em Configurações.")
+                            form.dialog.dismiss()
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    message.text = failureMessage(Failure.STORAGE)
+                } finally {
+                    key.isEnabled = true
+
+                    form.save.isEnabled = true
                 }
             }
         }
-        remove.setOnClickListener {
-            AlertDialog.Builder(this).setTitle("Remover a chave deste aparelho?")
-                .setNegativeButton("Cancelar", null).setPositiveButton("Remover") { _, _ ->
-                    perform {
-                        withContext(Dispatchers.IO) { store.remove() }
-                        key.text.clear()
-                        key.hint = "Insira a chave"
-                        message.text = "Chave removida."
-                        prefs.edit().remove(modelKey).remove("directAvailable").apply()
-                    }
-                }.show()
-        }
-        test.setOnClickListener {
-            val model = select.selectedItem.toString()
-            if (model !in GeminiModels.freeText) { message.text = "Escolha um modelo."; return@setOnClickListener }
-            if (key.text.isNotBlank()) { message.text = "Valide e salve a nova chave antes de testar."; return@setOnClickListener }
-            prefs.edit().putString(modelKey, model).putString("model", model).apply()
-            perform {
-                message.text = "Gerando pelo Gemini…"
-                val customPrompt = testPrompt.text.toString().trim().ifEmpty { defaultPrompt }
-                provider.generate(GenerationRequest(customPrompt, model))
-                    .collect { event ->
-                        when (event) {
-                            is GenerationEvent.Fragment -> result.append(event.text)
-                            GenerationEvent.Complete -> message.text = "Geração concluída com $model."
-                            is GenerationEvent.Error -> message.text = failureMessage(event.reason)
-                        }
-                    }
-            }
-        }
-        message.text = if (store.hasKey()) "Chave salva neste aparelho." else "Nenhuma chave salva."
-        controls(false)
-        if (store.hasKey()) {
-            val options = GeminiModels.freeText.filter { it in prefs.getStringSet("directAvailable", emptySet()).orEmpty() }
-            if (previousModel in options) select.options(options, previousModel)
-            else select.options(listOf("Escolha um modelo") + options)
-        }
+    }
+
+    private fun offerGeminiKey() {
+        if (ApiKeyStore(this).hasKey()) return
+        AlertDialog.Builder(this).setTitle("Configurar Gemini")
+            .setMessage("Use sua chave da API do Gemini para gerar histórias e conversar com a IA. Você pode configurar depois e acessar a biblioteca offline.")
+            .setPositiveButton("Configurar chave") { _, _ -> geminiKey() }
+            .setNegativeButton("Agora não", null)
+            .show()
     }
 
     private val updates by viewModels<UpdateManager>()
@@ -969,7 +899,11 @@ class MainActivity : ComponentActivity() {
     private fun settings() {
         val form = Form("Configurações")
         val prefs = vm.preferences
-        form.fields.button("Gemini direto") { directGemini() }
+        form.fields.button("Chave da API do Gemini") {
+            form.dialog.dismiss()
+            geminiKey()
+        }
+        form.note("Permite gerar textos e consultar modelos. A chave fica protegida neste aparelho. A biblioteca funciona offline.")
         form.fields.button("Aparência") {
             AlertDialog.Builder(this).setTitle("Aparência").setSingleChoiceItems(
                 arrayOf("Pergaminho Antigo", "Sombrio Moderno"), if (dark) 1 else 0
@@ -984,8 +918,12 @@ class MainActivity : ComponentActivity() {
         form.fields.button("Dados e armazenamento") { backupOptions() }
         form.fields.button("Sobre") { read("IAParaHistorias", "Versão ${updates.version} · Biblioteca local e coautoria com IA") }
         val preference = form.field("Preferências de escrita", prefs.getString("writing", "").orEmpty(), 2)
-        val reading = form.field("Tamanho do texto (14 a 30)", prefs.getInt("font", 19).toString())
+        val reading = form.field("Tamanho da fonte (14 a 30)", prefs.getInt("font", 19).toString())
         reading.inputType = InputType.TYPE_CLASS_NUMBER
+        form.note("Altera apenas o tamanho visual do texto na leitura e na edição.")
+        val length = form.field("Tamanho da resposta em palavras", vm.responseWords.toString())
+        length.inputType = InputType.TYPE_CLASS_NUMBER
+        form.note("Extensão aproximada das respostas e aberturas. Você pode pedir outra quantidade de palavras ou caracteres na mensagem. Os tokens são unidades internas do modelo.")
         val models = GeminiModels.freeText.filter { it in prefs.getStringSet("directAvailable", GeminiModels.freeText.toSet()).orEmpty() }
         val choices = models.ifEmpty { GeminiModels.freeText }
         fun select(label: String, key: String): Spinner {
@@ -995,10 +933,17 @@ class MainActivity : ComponentActivity() {
             return if (chosen in choices) form.choice(choices, chosen) else form.choice(listOf("Escolha um modelo") + choices, "Escolha um modelo")
         }
         val model = select("Modelo de escrita e conversa", "model")
+        form.note("Usado nas aberturas, conversas, continuações e tarefas de escrita dos três modos.")
         val memory = select("Modelo de memória", "memory")
+        form.note("Usado somente quando você escolhe a tarefa Memória na Coautora. Ele sugere registros para sua revisão. A busca local nas histórias funciona sem IA.")
         val limit = form.field("Contexto em caracteres", prefs.getInt("limit", 16000).toString())
         limit.inputType = InputType.TYPE_CLASS_NUMBER
         form.save.setOnClickListener {
+            val count = length.text.toString().toIntOrNull()
+            if (count == null || count !in 1..30000) {
+                length.error = "Use de 1 a 30.000 palavras"
+                return@setOnClickListener
+            }
             val size = limit.text.toString().toIntOrNull()
             if (size == null || size !in 2000..200000) {
                 limit.error = "Use de 2.000 a 200.000 caracteres"
@@ -1010,7 +955,9 @@ class MainActivity : ComponentActivity() {
             prefs.edit().putString("writing", preference.text.toString()).putInt("font", (reading.text.toString().toIntOrNull() ?: 19).coerceIn(14, 30))
                 .putString("model", model.selectedItem.toString()).putString("directModel", model.selectedItem.toString())
                 .putString("memory", memory.selectedItem.toString())
-                .remove("url").putInt("limit", size).apply()
+                .putInt("responseWords", count).remove("url").putInt("limit", size).apply()
+            words.setText(count.toString())
+            cards.notifyDataSetChanged()
             form.dialog.dismiss()
         }
     }
@@ -1090,6 +1037,7 @@ class MainActivity : ComponentActivity() {
             val item = old.copy(title = name.text.toString().trim(), text = content, image = photo?.invoke().orEmpty(),
                 number = order?.text?.toString()?.toIntOrNull() ?: old.number,
                 audience = when {
+
                     old.kind == CHARACTER -> name.text.toString().trim()
                     category?.selectedItem == "Segredos" && audience?.selectedItem == PUBLIC -> PRIVATE
                     else -> audience?.selectedItem?.toString() ?: old.audience
@@ -1217,7 +1165,7 @@ class MainActivity : ComponentActivity() {
             AlertDialog.Builder(this).setTitle("Abertura da história").setMessage(item.status)
                 .setNegativeButton("Fechar", null)
                 .setPositiveButton("Tentar novamente") { _, _ ->
-                    vm.ask(current, "Inicie a história com os dados cadastrados.", OPENING, 350,
+                    vm.ask(current, "Inicie a história com os dados cadastrados.", OPENING, vm.responseWords,
                         viewer = if (current.mode == IMMERSIVE) PUBLIC else "")
                 }.show()
             return
