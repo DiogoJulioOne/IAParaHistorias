@@ -10,5 +10,8 @@
             android:textColor="@color/muted" android:paddingVertical="6dp" android:textSize="13sp"/>
         <TextView android:id="@+id/body" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:lineSpacingExtra="5dp" android:textColor="@color/ink" android:textSize="16sp" android:textIsSelectable="false"/>
+        <Button android:id="@+id/configure" android:layout_width="match_parent" android:layout_height="48dp"
+            android:layout_marginTop="8dp" android:background="@drawable/secondary" android:text="Configurações"
+            android:textAllCaps="false" android:textColor="@color/ink" android:visibility="gone"/>
     </LinearLayout>
 </LinearLayout>

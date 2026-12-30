@@ -204,6 +204,10 @@ class MainActivity : ComponentActivity() {
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
             updateLayoutParams { width = -1 }
         }
+        choices.button("Conectar Gemini") { geminiKey() }.apply {
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            updateLayoutParams { width = -1 }
+        }
     }
 
     private fun library(selected: String) {
@@ -466,6 +470,9 @@ class MainActivity : ComponentActivity() {
             val info = card.findViewById<TextView>(R.id.info)
             val body = card.findViewById<TextView>(R.id.body)
             val cover = card.findViewById<ImageView>(R.id.image)
+            val configure = card.findViewById<Button>(R.id.configure)
+            configure.isVisible = false
+            configure.setOnClickListener(null)
             val item = getItem(position)
             when (item) {
                 is Book -> {
@@ -477,7 +484,9 @@ class MainActivity : ComponentActivity() {
                         cover.isVisible = true
                         cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(item.mode)])
                     }
-                    card.setOnClickListener { navigate(item); if (item.mode == AUTHOR) options() }
+                    configure.isVisible = true
+                    configure.setOnClickListener { navigate(item); options() }
+                    card.setOnClickListener { navigate(item) }
                     card.setOnLongClickListener { editBook(item); true }
                 }
                 is Entry -> {
@@ -874,10 +883,9 @@ class MainActivity : ComponentActivity() {
         UpdateNotifications.cancel(this)
         if (state.authError) {
             updates.dismissOffer(recordDismissal = false)
-            AlertDialog.Builder(this).setTitle("Acesso ao GitHub")
+            AlertDialog.Builder(this).setTitle("Atualizações")
                 .setMessage(state.message)
-                .setNegativeButton("Mais tarde", null)
-                .setPositiveButton("Substituir token") { _, _ -> updateOptions() }
+                .setPositiveButton("Entendi", null)
                 .show()
             return
         }
@@ -1023,21 +1031,7 @@ class MainActivity : ComponentActivity() {
         updates.dismissOffer(recordDismissal = false)
         val form = Form("Atualizações")
         form.note("Versão instalada ${updates.version}")
-        val token = form.field("Token do GitHub", "").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-            isSaveEnabled = false
-            setSingleLine(true)
-        }
-        form.note("Use um token de acesso refinado para DiogoJulioOne/IAParaHistorias com Contents em modo somente leitura. O acesso fica protegido pelo Android Keystore.")
-        form.fields.button("Criar token no GitHub") {
-            try {
-                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse("https://github.com/settings/personal-access-tokens/new")))
-            } catch (_: android.content.ActivityNotFoundException) {
-                notice("Abra o GitHub no navegador para criar o token.")
-            }
-        }
+        form.note("As atualizações são públicas. Nenhuma conta do GitHub é necessária para consultar ou instalar.")
         val status = TextView(this).apply {
             setTextColor(getColor(R.color.ink))
             textSize = 17f
@@ -1047,20 +1041,9 @@ class MainActivity : ComponentActivity() {
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         form.fields.addView(progress, -1, dp(18))
         val check = form.fields.button("Verificar atualizações") {
-            val value = token.text.toString().trim()
-            if (value.isNotEmpty()) {
-                if (!(value.startsWith("github_pat_") || value.startsWith("ghp_")) ||
-                    value.length < 10 || value.any { it <= ' ' || it >= '\u007f' }) {
-                    token.error = "Informe um token válido do GitHub."
-                    return@button
-                }
-                ensureNotificationPermission()
-                updates.check(value)
-                token.text.clear()
-            } else if (updates.configured) updates.check()
-            else token.error = "Informe o token para consultar as versões privadas."
+            ensureNotificationPermission()
+            updates.check()
         }
-        val remove = form.tools.button("Remover acesso") { updates.removeToken() }
         val collection = lifecycleScope.launch {
             updates.state.collect { state ->
                 status.text = buildString {
@@ -1075,10 +1058,6 @@ class MainActivity : ComponentActivity() {
                 progress.isVisible = state.progress != null
                 progress.progress = state.progress ?: 0
                 check.isEnabled = !state.busy
-                token.isEnabled = !state.busy
-                token.hint = if (updates.configured) "Token salvo. Preencha para substituir." else ""
-                remove.isEnabled = !state.busy
-                remove.isVisible = updates.configured
                 form.save.isEnabled = !state.busy || state.progress != null
                 form.save.text = when {
                     state.progress != null -> "Cancelar download"
@@ -1088,7 +1067,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-        form.onClose = { collection.cancel(); token.text.clear() }
+        form.onClose = { collection.cancel() }
         form.save.setOnClickListener {
             val state = updates.state.value
             when {

@@ -46,21 +46,22 @@ class UpdateCheckJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         if (UpdateForeground.active) return false
-        val store = ApiKeyStore(this, "github_updates_v1")
-        if (!store.hasKey()) {
-            UpdateScheduler.cancel(this)
-            return false
-        }
         work = scope.launch {
             var reschedule = false
             try {
                 val history = getSharedPreferences(UPDATE_HISTORY_PREFS, Context.MODE_PRIVATE)
-                val token = store.read()
-                if (token == null) {
-                    UpdateScheduler.cancel(this@UpdateCheckJob)
-                    return@launch
+                if (System.currentTimeMillis() < history.getLong("rateLimitUntil", 0L)) return@launch
+                val store = ApiKeyStore(this@UpdateCheckJob, "github_updates_v1")
+                val token = try { store.read()?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
+                val github = GitHubUpdates()
+                val release = try {
+                    github.latest(token)
+                } catch (error: UpdateError) {
+                    if (token != null && error.authentication) github.latest(null) else throw error
                 }
-                val release = GitHubUpdates().latest(token)
+                if (github.quietUntil > System.currentTimeMillis()) {
+                    history.edit().putLong("rateLimitUntil", github.quietUntil).apply()
+                }
                 val installed = packageManager.getPackageInfo(packageName, 0)
                 val installedCode = PackageInfoCompat.getLongVersionCode(installed)
                 val hasUpdate = release.code.toLong() > installedCode
@@ -79,7 +80,11 @@ class UpdateCheckJob : JobService() {
                     editor.remove("notifiedCode").remove("dismissedCode")
                 }
                 editor.apply()
-            } catch (_: UpdateError) {
+            } catch (error: UpdateError) {
+                if (error.retryAt > 0) {
+                    getSharedPreferences(UPDATE_HISTORY_PREFS, Context.MODE_PRIVATE)
+                        .edit().putLong("rateLimitUntil", error.retryAt).apply()
+                }
                 reschedule = false
             } catch (_: Exception) {
                 reschedule = true

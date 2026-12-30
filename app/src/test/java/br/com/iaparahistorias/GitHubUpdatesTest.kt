@@ -97,7 +97,32 @@ class GitHubUpdatesTest {
             val error = runCatching { client.latest("teste") }.exceptionOrNull()
             assertTrue(error is UpdateError)
             assertFalse(error!!.message.orEmpty().contains("privado"))
-            assertEquals(status in listOf(401, 403, 404), (error as UpdateError).authentication)
+            assertEquals(status in listOf(401, 403), (error as UpdateError).authentication)
         }
+    }
+
+    @Test fun publicReleaseOmitsAuthorization() = runBlocking {
+        val client = api { request, response ->
+            assertNull(request.header("Authorization"))
+            response.body("""{"tag_name":"v2.7","body":"Novidades","assets":[
+                {"name":"IAParaHistorias-9.apk","state":"uploaded","id":42,
+                "size":${content.size},"digest":"sha256:$digest"}]}""".toResponseBody()).build()
+        }
+        assertEquals(release, client.latest(null))
+        assertEquals(release, client.latest(""))
+    }
+
+    @Test fun rateLimitWaitsWithoutAskingForCredentials() = runBlocking {
+        val client = api { _, response ->
+            response.code(403).header("X-RateLimit-Remaining", "0")
+                .header("X-RateLimit-Reset", "1893456000")
+                .body("limite interno".toResponseBody()).build()
+        }
+        val error = runCatching { client.latest(null) }.exceptionOrNull() as UpdateError
+        assertFalse(error.authentication)
+        assertTrue(error.message.orEmpty().contains("Limite"))
+        assertFalse(error.message.orEmpty().contains("limite interno"))
+        assertEquals(1_893_456_000_000L, error.retryAt)
+        assertEquals(1_893_456_000_000L, client.quietUntil)
     }
 }

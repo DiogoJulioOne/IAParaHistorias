@@ -59,22 +59,28 @@ class UpdateManager internal constructor(app: Application, private val github: G
     private var operation: Job? = null
 
     init {
-        if (configured) {
-            if (isProduction) UpdateScheduler.schedule(app)
-            check(automatic = true)
+        if (isProduction) UpdateScheduler.schedule(app)
+        check(automatic = true)
+    }
+
+    private fun savedToken(): String? = try {
+        store.read()?.takeIf { it.isNotBlank() }
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun <T> access(block: suspend (String?) -> T): T {
+        val token = savedToken()
+        return try {
+            block(token)
+        } catch (error: UpdateError) {
+            if (token != null && error.authentication) block(null) else throw error
         }
     }
 
-    private fun readTokenOrThrow(): String {
-        val token = try {
-            store.read()
-        } catch (_: Exception) {
-            throw UpdateError(
-                "Não foi possível ler o token protegido. Substitua-o em Configurações → Atualizações.",
-                authentication = true
-            )
-        }
-        return token ?: throw UpdateError("Configure o acesso ao GitHub.", authentication = true)
+    private fun rememberLimit() {
+        val until = github.quietUntil
+        if (until > System.currentTimeMillis()) history.edit().putLong("rateLimitUntil", until).apply()
     }
 
     private fun run(initial: UpdateState, checking: Boolean = false, task: suspend () -> UpdateState) {
@@ -96,6 +102,9 @@ class UpdateManager internal constructor(app: Application, private val github: G
                     else -> "Não foi possível concluir a atualização. Tente novamente."
                 }
                 val auth = error is UpdateError && error.authentication
+                if (error is UpdateError && error.retryAt > 0) {
+                    history.edit().putLong("rateLimitUntil", error.retryAt).apply()
+                }
                 UpdateState(initial.release, reason, offer = initial.offer && (auth || initial.progress != null), authError = auth)
             }
             if (checking) {
@@ -107,25 +116,22 @@ class UpdateManager internal constructor(app: Application, private val github: G
     }
 
     fun checkIfDue() {
-        if (!configured || operation?.isActive == true) return
-        val last = history.getLong("time", 0L)
-        if (System.currentTimeMillis() - last < AUTO_CHECK_COOLDOWN_MS) return
+        if (operation?.isActive == true) return
+        val now = System.currentTimeMillis()
+        if (now < history.getLong("rateLimitUntil", 0L)) return
+        if (now - history.getLong("time", 0L) < AUTO_CHECK_COOLDOWN_MS) return
         check(automatic = true)
     }
 
-    fun check(newToken: String? = null, automatic: Boolean = false, forceOffer: Boolean = false) =
+    fun check(automatic: Boolean = false, forceOffer: Boolean = false) =
         run(UpdateState(message = "Verificando atualizações…", offer = automatic || forceOffer), checking = true) {
-            val token = newToken ?: readTokenOrThrow()
-            val release = github.latest(token)
-            if (newToken != null) {
-                try {
-                    store.save(newToken)
-                } catch (_: Exception) {
-                    throw UpdateError("Não foi possível proteger o token neste aparelho.", authentication = true)
-                }
-                history.edit().remove("dismissedCode").remove("notifiedCode").apply()
-                if (isProduction) UpdateScheduler.schedule(getApplication())
+            val now = System.currentTimeMillis()
+            val limitedUntil = history.getLong("rateLimitUntil", 0L)
+            if (automatic && now < limitedUntil) {
+                return@run UpdateState(message = "Limite do GitHub atingido. Tente mais tarde.")
             }
+            val release = access { github.latest(it) }
+            rememberLimit()
             if (release.code > PackageInfoCompat.getLongVersionCode(installed)) {
                 val dismissedCode = history.getInt("dismissedCode", 0)
                 val shouldOffer = forceOffer || (automatic && dismissedCode != release.code)
@@ -149,7 +155,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
         val snapshot = current.value
         if (snapshot.release != null) {
             current.value = snapshot.copy(offer = true)
-        } else if (configured) {
+        } else {
             check(automatic = true, forceOffer = true)
         }
     }
@@ -177,10 +183,12 @@ class UpdateManager internal constructor(app: Application, private val github: G
             val partial = File(folder, "update.part")
             apk.delete()
             try {
-                val token = readTokenOrThrow()
-                github.download(token, release, partial) { percent ->
-                    current.value = UpdateState(release, "Baixando…", busy = true, progress = percent, offer = automatic)
+                access { token ->
+                    github.download(token, release, partial) { percent ->
+                        current.value = UpdateState(release, "Baixando…", busy = true, progress = percent, offer = automatic)
+                    }
                 }
+                rememberLimit()
                 verifyArchive(getApplication(), partial, release, verifyDigest = false)
                 if (!partial.renameTo(apk)) throw IOException()
                 UpdateState(release, "Download verificado. Confirme a instalação.", ready = true, autoInstall = automatic)

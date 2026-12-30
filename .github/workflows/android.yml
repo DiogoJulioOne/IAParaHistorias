@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   android:
-    if: github.ref == 'refs/heads/main' && github.event.repository.private && github.repository == 'DiogoJulioOne/IAParaHistorias'
+    if: github.ref == 'refs/heads/main' && github.repository == 'DiogoJulioOne/IAParaHistorias'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:

@@ -17,7 +17,11 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-internal class UpdateError(message: String, val authentication: Boolean = false) : IOException(message)
+internal class UpdateError(
+    message: String,
+    val authentication: Boolean = false,
+    val retryAt: Long = 0L
+) : IOException(message)
 
 internal data class Release(
     val name: String,
@@ -35,6 +39,8 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
     .build()
 ) {
     private val repo = "https://api.github.com/repos/DiogoJulioOne/IAParaHistorias"
+    @Volatile var quietUntil: Long = 0L
+        private set
 
     private suspend fun <T> fetch(request: Request, read: (Response) -> T): T = coroutineScope {
         val call = client.newCall(request)
@@ -56,30 +62,46 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
         }
     }
 
-    private fun request(path: String, token: String, accept: String) = Request.Builder()
+    private fun request(path: String, token: String?, accept: String) = Request.Builder()
         .url("$repo/$path")
-        .header("Authorization", "Bearer $token")
+        .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
         .header("Accept", accept)
         .header("X-GitHub-Api-Version", "2022-11-28")
         .build()
 
-    private fun checkStatus(response: Response) {
+    private fun observe(response: Response) {
+        val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull() ?: return
+        val reset = response.header("X-RateLimit-Reset")?.toLongOrNull() ?: return
+        if (remaining <= 0) quietUntil = maxOf(quietUntil, reset * 1000)
+    }
+
+    private fun retryAt(response: Response): Long {
+        response.header("Retry-After")?.toLongOrNull()?.let { return System.currentTimeMillis() + it * 1000 }
+        response.header("X-RateLimit-Reset")?.toLongOrNull()?.let { return it * 1000 }
+        return System.currentTimeMillis() + 60_000L
+    }
+
+    private fun checkStatus(response: Response, authenticated: Boolean) {
+        observe(response)
         if (response.code == 200) return
-        val limited = response.code == 429 || response.header("X-RateLimit-Remaining") == "0"
-        val auth = !limited && response.code in listOf(401, 403, 404)
+        val remaining = response.header("X-RateLimit-Remaining")
+        val retryAfter = response.header("Retry-After")
+        val limited = response.code == 429 || remaining == "0" ||
+            (response.code == 403 && !retryAfter.isNullOrBlank())
+        val auth = authenticated && !limited && response.code in listOf(401, 403)
         val message = when {
-            limited ->
-                "Limite do GitHub atingido. Tente mais tarde."
-            auth -> "O token pode ter expirado, sido revogado ou perdido acesso. Substitua-o em Configurações → Atualizações com permissão de leitura de Contents."
+            limited -> "Limite do GitHub atingido. Tente mais tarde."
+            auth -> "O acesso salvo ao GitHub não é mais válido. A consulta pública segue sem conta."
+            response.code == 404 -> "Nenhuma versão publicada foi encontrada."
             response.code in 500..599 -> "GitHub indisponível. Tente novamente mais tarde."
             else -> "O GitHub não pôde concluir o pedido. Tente novamente."
         }
-        throw UpdateError(message, auth)
+        throw UpdateError(message, auth, if (limited) retryAt(response) else 0L)
     }
 
-    suspend fun latest(token: String): Release =
+    suspend fun latest(token: String?): Release =
         fetch(request("releases/latest", token, "application/vnd.github+json")) { response ->
-            checkStatus(response)
+            checkStatus(response, !token.isNullOrBlank())
             val json = JSONObject(response.body!!.string())
             val name = json.getString("tag_name").removePrefix("v")
             val assets = json.getJSONArray("assets")
@@ -94,28 +116,30 @@ internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Bui
             Release(name, code, json.optString("body").ifBlank { "Sem notas de atualização." }, apk.getLong("id"), size, digest.removePrefix("sha256:"))
         }
 
-    suspend fun download(token: String, release: Release, file: File, progress: (Int) -> Unit) {
+    suspend fun download(token: String?, release: Release, file: File, progress: (Int) -> Unit) {
+        val authenticated = !token.isNullOrBlank()
         val request = request("releases/assets/${release.id}", token, "application/octet-stream")
         val redirect = fetch(request) { response ->
             if (response.code == 302) {
+                observe(response)
                 val url = response.header("Location")?.toHttpUrlOrNull()
                 if (url == null || !url.isHttps || !url.host.endsWith(".githubusercontent.com") ||
                     url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty()
                 ) throw UpdateError("Redirecionamento inseguro do GitHub.")
                 url
             } else {
-                receive(response, release, file, progress)
+                receive(response, release, file, progress, authenticated)
                 null
             }
         }
         if (redirect != null) {
-            // A URL temporária já autoriza o download. O token fica na API do GitHub.
-            fetch(Request.Builder().url(redirect).build()) { receive(it, release, file, progress) }
+            // A URL temporária já autoriza o download. A API pública não exige conta.
+            fetch(Request.Builder().url(redirect).build()) { receive(it, release, file, progress, false) }
         }
     }
 
-    private fun receive(response: Response, release: Release, file: File, progress: (Int) -> Unit) {
-        checkStatus(response)
+    private fun receive(response: Response, release: Release, file: File, progress: (Int) -> Unit, authenticated: Boolean) {
+        checkStatus(response, authenticated)
         val hash = MessageDigest.getInstance("SHA-256")
         var total = 0L
         var percent = -1
