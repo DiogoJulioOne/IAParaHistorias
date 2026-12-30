@@ -1,0 +1,1177 @@
+package br.com.iaparahistorias
+
+import android.app.*
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Typeface
+import android.graphics.BitmapFactory
+import android.os.Bundle
+import android.text.InputType
+import android.view.*
+import android.widget.*
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.core.view.*
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.json.JSONObject
+import java.io.File
+import java.text.DateFormat
+import java.util.*
+
+class MainActivity : ComponentActivity() {
+    private val vm by viewModels<Studio>()
+    private var book: Book? = null
+    private var restore: Long? = null
+    private var section = CHAT
+    private var collection: Job? = null
+    private var draft = mutableMapOf<Long, String>()
+    private val list by lazy { findViewById<RecyclerView>(R.id.list) }
+    private val prompt by lazy { findViewById<EditText>(R.id.prompt) }
+    private val words by lazy { findViewById<EditText>(R.id.words) }
+    private val mode by lazy { findViewById<Spinner>(R.id.mode) }
+    private val action by lazy { findViewById<Button>(R.id.action) }
+    private val tabs by lazy { findViewById<LinearLayout>(R.id.tabs) }
+    private val cards = Cards()
+    private var picture: ((String) -> Unit)? = null
+    private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val target = File(filesDir, UUID.randomUUID().toString())
+            try {
+                contentResolver.openInputStream(uri)!!.use { input ->
+                    target.outputStream().use { input.copyTo(it) }
+                }
+                picture?.invoke(target.path)
+            } catch (error: Exception) {
+                notice("Não foi possível abrir a imagem.")
+            }
+        }
+    }
+
+    private var home = true
+    private var filter = ""
+    private var perspective = ""
+    private var items: List<Any> = emptyList()
+    private val query by lazy { findViewById<EditText>(R.id.filter) }
+    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    private fun dp(size: Int) = (size * resources.displayMetrics.density).toInt()
+
+    override fun attachBaseContext(base: Context) {
+        val config = Configuration(base.resources.configuration)
+        val night = base.getSharedPreferences("configuracao", 0).getBoolean("dark", false)
+        config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+            if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        super.attachBaseContext(base.createConfigurationContext(config))
+    }
+
+    override fun onCreate(state: Bundle?) {
+        home = state?.getBoolean("home") ?: true
+        filter = state?.getString("filter").orEmpty()
+        perspective = state?.getString("viewer").orEmpty()
+        super.onCreate(state)
+        restore = state?.getLong("book")?.takeIf { it > 0 }
+        setContentView(R.layout.main)
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { view, insets ->
+            val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+            view.updatePadding(top = area.top, bottom = area.bottom)
+            insets
+        }
+        list.layoutManager = LinearLayoutManager(this)
+        list.adapter = cards
+        list.itemAnimator = null
+        mode.options(listOf(CHAT, "Planejar", "Analisar", "Escrever", MEMORY))
+        findViewById<ImageButton>(R.id.menu).setOnClickListener {
+            if (home) settings() else if (book == null || section == MEMORY) query.requestFocus() else options()
+        }
+        findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
+        query.doAfterTextChanged { render() }
+        setupHome()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    home -> finish()
+                    book == null -> { home = true; navigate(null) }
+                    section != CHAT -> navigate(book)
+                    else -> navigate(null)
+                }
+            }
+        })
+        lifecycleScope.launch {
+            vm.books.collect { books ->
+                val id = book?.id ?: restore
+                if (books.isNotEmpty()) restore = null
+                val current = books.find { it.id == id }
+                if (book?.id != current?.id) navigate(current, state?.getString("tab") ?: CHAT)
+                book = current
+                if (current == null) show(books)
+                
+            }
+        }
+        lifecycleScope.launch { vm.running.collect { updateAction() } }
+        navigate(null)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("home", home)
+        outState.putString("viewer", perspective)
+        outState.putString("filter", filter)
+        outState.putLong("book", book?.id ?: 0)
+        outState.putString("tab", section)
+    }
+
+    private fun setupHome() {
+        val choices = findViewById<LinearLayout>(R.id.choices)
+        val captions = listOf("Escreva livros\ne capítulos", "Conduza sua\nhistória", "Viva sua\naventura")
+        val images = listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)
+        modes.forEachIndexed { index, name ->
+            val panel = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundResource(images[index])
+                isFocusable = true
+                setOnClickListener { library(name) }
+                setPadding(if (dark) dp(20) else 0, 0, dp(24), 0)
+            }
+            val label = TextView(this).apply {
+                text = if (dark || index == 0) "Modo $name" else "Modo\n$name"
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                textSize = if (dark) 26f else 24f
+                setTextColor(getColor(R.color.ink))
+            }
+            val description = TextView(this).apply {
+                text = captions[index]
+                textSize = 17f
+                if (!dark) typeface = Typeface.SERIF
+                setTextColor(getColor(R.color.ink))
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(label)
+                addView(description)
+                if (dark) addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.arrow) }, dp(25), dp(30))
+            }
+            panel.addView(content)
+            if (!dark) panel.addView(ImageView(this).apply { setImageResource(R.drawable.arrow) }, dp(20), dp(22))
+            choices.addView(panel, LinearLayout.LayoutParams(-1, dp(160)).apply { bottomMargin = dp(16) })
+            panel.doOnLayout {
+                content.updateLayoutParams<LinearLayout.LayoutParams> {
+                    leftMargin = if (dark) 0 else (panel.width * .46f).toInt()
+                    width = if (dark) (panel.width * .61f).toInt() else (panel.width * .40f).toInt()
+                }
+                panel.updateLayoutParams<LinearLayout.LayoutParams> {
+                    height = maxOf(dp(150), (panel.width * .467f).toInt())
+                }
+                label.setAutoSizeTextTypeUniformWithConfiguration(16, 26, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                label.maxLines = if (dark || index == 0) 1 else 2
+            }
+        }
+        choices.button("Minha biblioteca") { library("") }.apply {
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            updateLayoutParams { width = -1 }
+        }
+    }
+
+    private fun library(selected: String) {
+        home = false
+        filter = selected
+        navigate(null)
+    }
+
+    private fun navigate(next: Book?, tab: String = CHAT) {
+        book?.let { draft[it.id] = prompt.text.toString() }
+        if (next != null) home = false
+        if (book != null && next?.id != book?.id) perspective = ""
+        book = next
+        prompt.setText(draft[next?.id].orEmpty())
+        section = tab
+        collection?.cancel()
+        tabs.removeAllViews()
+        val title = findViewById<TextView>(R.id.title)
+        title.text = when {
+            home -> "IAParaHistorias"
+            next == null -> "Minhas histórias"
+            tab == CHAT -> if (next.mode == AUTHOR) "Coautora" else "Modo ${next.mode}"
+            tab == MEMORY -> "Memória narrativa"
+            else -> tab
+        }
+        title.gravity = if (home) Gravity.START else Gravity.CENTER
+        title.setAutoSizeTextTypeUniformWithConfiguration(16, 28, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        findViewById<View>(R.id.back).isVisible = !home
+        val icon = findViewById<ImageButton>(R.id.menu)
+        icon.setImageResource(when {
+            home -> R.drawable.settings
+            next == null || tab == MEMORY -> R.drawable.search
+            next.mode == IMMERSIVE -> R.drawable.person
+            else -> R.drawable.more
+        })
+        icon.contentDescription = if (home) "Configurações" else if (next == null || tab == MEMORY) "Buscar" else "Opções"
+        findViewById<View>(R.id.home).isVisible = home
+        list.isVisible = !home
+        findViewById<View>(R.id.navigation).isVisible = !home && (next == null || tab != CHAT)
+        findViewById<View>(R.id.chat).isVisible = next != null && tab == CHAT
+        findViewById<View>(R.id.tasks).isVisible = next?.mode == AUTHOR
+        findViewById<ImageView>(R.id.banner).isVisible = next?.mode == IMMERSIVE && tab == CHAT && next.cover.isNotBlank()
+        if (next?.mode == IMMERSIVE && tab == CHAT) image(findViewById(R.id.banner), next.cover)
+        prompt.hint = when (next?.mode) {
+            IMMERSIVE -> "O que você faz?"
+            NARRATOR -> "O que acontece agora?"
+            else -> "Converse com a coautora…"
+        }
+        query.isVisible = !home && (next == null || tab == MEMORY)
+        query.hint = if (next == null) "Buscar história" else "Fatos, nomes, eventos…"
+        query.text.clear()
+        query.clearFocus()
+        updateAction()
+        if (home) {
+            show(emptyList())
+            return
+        }
+        if (next == null) {
+            (listOf("Todas") + modes).forEach { name ->
+                val choice = tabs.button(name) { library(if (name == "Todas") "" else name) }
+                chip(choice, name == filter || name == "Todas" && filter.isBlank())
+            }
+            show(vm.books.value)
+            return
+        }
+        if (tab == MEMORY) {
+            listOf("Todos", "Aprovada", SUGGESTION, "Corrigida").forEach { label ->
+                tabs.button(label) { query.setText(if (label == "Todos") "" else label) }
+            }
+            tabs.button("Contexto") { read("Contexto recuperado", vm.lastContext[next.id] ?: "Envie uma mensagem primeiro.") }
+        } else {
+            next.sections().forEach { name ->
+                val button = tabs.button(name) { navigate(book, name) }
+                chip(button, name == tab)
+                if (name == tab) tabs.post { findViewById<HorizontalScrollView>(R.id.navigation).smoothScrollTo(button.left, 0) }
+            }
+        }
+        collection = lifecycleScope.launch {
+            vm.db.entries(next.id, tab).collect { entries ->
+                show(if (next.mode == IMMERSIVE && tab in listOf(DIARY, LINKS, ITEMS))
+                    entries.filter { it.visibleTo(PLAYER_ONLY) } else entries)
+            }
+        }
+    }
+
+    private fun chip(button: Button, active: Boolean) {
+        button.setBackgroundResource(if (active) R.drawable.selected else R.drawable.chip)
+        button.setTextColor(getColor(if (active) R.color.on_action else R.color.ink))
+        button.textSize = 14f
+        button.minimumWidth = 0
+        button.minWidth = 0
+        button.updateLayoutParams<LinearLayout.LayoutParams> { if (weight == 0f) width = dp(if (button.text.length >= 8) 96 else 78) }
+    }
+
+    private fun options() {
+        val current = book ?: return
+        val form = Form(when (current.mode) {
+            AUTHOR -> "Opções da obra"
+            NARRATOR -> "Opções da narrativa"
+            else -> "Opções da aventura"
+        })
+        form.note(current.title)
+        form.save.text = "Voltar"
+        form.save.setOnClickListener { form.dialog.dismiss() }
+        current.sections().forEach { label ->
+            form.fields.button(if (label == CHAT && current.mode == AUTHOR) "Coautora" else label) {
+                form.dialog.dismiss()
+                navigate(current, label)
+            }
+        }
+        if (current.mode == IMMERSIVE) {
+            form.fields.button("Preferências da aventura") { form.dialog.dismiss(); editBook(current) }
+            form.fields.button("Perspectiva da cena") {
+                lifecycleScope.launch {
+                    val names = vm.db.entries(current.id, CHARACTER).first().map { it.title }
+
+                    val choices = listOf(PUBLIC) + names
+                    AlertDialog.Builder(this@MainActivity).setTitle("NPC em cena")
+                        .setItems(choices.toTypedArray()) { _, index ->
+                            perspective = choices[index]
+                            notice("Perspectiva: $perspective")
+                            form.dialog.dismiss()
+                        }.show()
+                }
+            }
+            form.fields.button("O que você sabe") {
+                form.dialog.dismiss()
+                lifecycleScope.launch {
+                    val known = vm.db.all(current.id).filter { it.kind == KNOWLEDGE && it.visibleTo(PLAYER_ONLY) }
+                    read("O que você sabe", known.joinToString("\n\n") { "${it.title} · ${it.category}\n${it.text}" })
+                }
+            }
+        }
+        form.fields.button("Detalhes da história") { form.dialog.dismiss(); editBook(current) }
+        form.fields.button("Configurações") { form.dialog.dismiss(); settings() }
+    }
+
+    private fun show(values: List<Any>) {
+        items = values
+        render()
+    }
+
+    private fun render() {
+        val term = query.text.toString()
+        val results = if (home) emptyList() else items.filter {
+            when (it) {
+                is Book -> (filter.isEmpty() || it.mode == filter) &&
+                    "${it.title} ${it.genre} ${it.summary}".contains(term, true)
+                is Entry -> "${it.title} ${it.text} ${it.status} ${it.category}".contains(term, true) ||
+                    section == MEMORY && Recall.similar(term, "${it.title} ${it.text}")
+                else -> false
+            }
+        }
+        val empty = findViewById<TextView>(R.id.empty)
+        empty.isVisible = !home && results.isEmpty()
+        empty.text = when {
+            term.isNotEmpty() -> "Nenhum resultado"
+            book == null -> "Crie sua primeira história"
+            section == CHAT -> "Que história você quer contar?"
+            else -> "Adicione um item em ${section.lowercase()}"
+        }
+        cards.submitList(results) {
+            if (book != null && section == CHAT && results.isNotEmpty()) list.scrollToPosition(results.lastIndex)
+        }
+    }
+    private fun updateAction() {
+        val current = book
+        val busy = vm.running.value
+        action.isVisible = !home
+        action.text = when {
+            current == null -> "+ Nova história"
+            section == MEMORY -> "+ Novo registro"
+            section == CHAPTER -> "+ Novo capítulo"
+            section == SCENE -> "+ Nova cena"
+            section != CHAT -> "+ Adicionar"
+            busy -> "Cancelar geração"
+            else -> "Enviar"
+        }
+        action.setOnClickListener {
+            when {
+                current == null -> editBook(null)
+                section != CHAT -> createEntry(current, section)
+                busy -> vm.cancel()
+                prompt.text.isNotBlank() -> {
+                    val count = wordCount() ?: return@setOnClickListener
+                    val request = if (current.mode == AUTHOR) mode.selectedItem.toString() else CHAT
+                    val viewer = if (current.mode == IMMERSIVE) perspective.ifBlank { PUBLIC } else ""
+                    vm.ask(current, prompt.text.toString(), request, count, viewer = viewer)
+                    prompt.text.clear()
+                }
+            }
+        }
+    }
+
+    private fun wordCount(): Int? {
+        val count = words.text.toString().toIntOrNull()
+        if (count == null || count !in 1..30000) {
+            notice("Escolha de 1 a 30.000 palavras.")
+            return null
+        }
+        return count
+    }
+
+    private fun notice(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun date(time: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(time))
+
+    private fun image(view: ImageView, path: String) {
+        view.isVisible = path.isNotEmpty()
+        if (path.isEmpty()) return
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        options.inSampleSize = (maxOf(options.outHeight, options.outWidth) / 480).coerceAtLeast(1)
+        options.inJustDecodeBounds = false
+        view.setImageBitmap(BitmapFactory.decodeFile(path, options))
+    }
+
+    private inner class Cards : androidx.recyclerview.widget.ListAdapter<Any, Cards.Holder>(object : DiffUtil.ItemCallback<Any>() {
+        override fun areItemsTheSame(a: Any, b: Any) = when {
+            a is Book && b is Book -> a.id == b.id
+            a is Entry && b is Entry -> a.id == b.id
+            else -> false
+        }
+        override fun areContentsTheSame(a: Any, b: Any) = when {
+            a is Entry && b is Entry -> a == b
+            a is Book && b is Book -> a == b
+            else -> false
+        }
+    }) {
+        inner class Holder(val card: View) : RecyclerView.ViewHolder(card)
+        override fun onCreateViewHolder(parent: ViewGroup, type: Int) =
+            Holder(layoutInflater.inflate(R.layout.card, parent, false))
+
+        override fun onBindViewHolder(holder: Holder, position: Int) {
+            val card = holder.card
+            val name = card.findViewById<TextView>(R.id.name)
+            val info = card.findViewById<TextView>(R.id.info)
+            val body = card.findViewById<TextView>(R.id.body)
+            val cover = card.findViewById<ImageView>(R.id.image)
+            val item = getItem(position)
+            when (item) {
+                is Book -> {
+                    name.text = item.title
+                    info.text = "Modo ${item.mode} · ${item.genre}\n${date(item.updated)}"
+                    body.text = item.summary
+                    image(cover, item.cover)
+                    if (item.cover.isBlank()) {
+                        cover.isVisible = true
+                        cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(item.mode)])
+                    }
+                    card.setOnClickListener { navigate(item); if (item.mode == AUTHOR) options() }
+                }
+                is Entry -> {
+                    name.text = if (item.kind == CHAPTER) "${item.number}. ${item.title}" else item.title
+                    info.text = listOf(item.category, item.status, item.usage).filter { it.isNotBlank() }.joinToString(" · ")
+                    body.text = if (item.category == OPENING && item.status != SUGGESTION && item.status != "Gerando") "Toque para tentar novamente" else if (item.kind in listOf(CHARACTER, PLAYER)) JSONObject(item.text).optString("Personalidade") else item.text
+                    image(cover, if (item.kind in listOf(CHARACTER, PLAYER)) item.image else "")
+                    card.setOnClickListener { if (item.kind == CHAT) message(item) else editEntry(item) }
+                }
+            }
+            card.setBackgroundResource(if (item is Entry && item.kind == CHAT) {
+                if (item.title == "Você") R.drawable.user else R.drawable.ai
+            } else R.drawable.panel)
+            body.maxLines = if (book != null && section == CHAT) Int.MAX_VALUE else 4
+            body.ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+    }
+
+    private fun Spinner.options(choices: List<String>, selected: String = "") {
+        adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, choices)
+        setSelection(choices.indexOf(selected).coerceAtLeast(0))
+    }
+
+    private fun LinearLayout.button(label: String, run: () -> Unit): Button {
+        val button = Button(this@MainActivity, null, android.R.attr.borderlessButtonStyle)
+        button.text = label
+        button.isAllCaps = false
+        button.setTextColor(getColor(R.color.ink))
+        button.setBackgroundResource(R.drawable.secondary)
+        button.minimumHeight = dp(48)
+        button.setPadding(dp(12), 0, dp(12), 0)
+        button.setOnClickListener { run() }
+        addView(button, LinearLayout.LayoutParams(if (orientation == LinearLayout.VERTICAL) -1 else -2, dp(48)).apply { setMargins(0, dp(4), dp(6), dp(4)) })
+        return button
+    }
+
+    private inner class Form(label: String) {
+        val dialog = Dialog(this@MainActivity, R.style.App)
+        var onClose: () -> Unit = {}
+        val fields: LinearLayout
+        val tools: LinearLayout
+        val save: Button
+        init {
+            dialog.setContentView(R.layout.editor)
+            dialog.findViewById<View>(R.id.back).setOnClickListener { dialog.dismiss() }
+            dialog.findViewById<TextView>(R.id.title).text = label
+            fields = dialog.findViewById(R.id.fields)
+            tools = dialog.findViewById(R.id.tools)
+            save = dialog.findViewById(R.id.action)
+            val panel = fields.parent.parent as View
+            val padding = panel.paddingTop
+            ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
+                val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
+                view.updatePadding(top = padding + area.top, bottom = padding + area.bottom)
+                insets
+            }
+            dialog.show()
+            dialog.window?.setLayout(-1, -1)
+            ViewCompat.requestApplyInsets(panel)
+            dialog.setOnDismissListener { picture = null; onClose() }
+        }
+
+        fun note(value: String) {
+            fields.addView(TextView(this@MainActivity).apply {
+                text = value
+                textSize = 16f
+                setTextColor(getColor(R.color.ink))
+                setPadding(0, dp(10), 0, dp(8))
+            })
+        }
+
+        fun field(label: String, value: String, rows: Int = 1): EditText {
+            note(label)
+            val input = EditText(this@MainActivity)
+            input.setBackgroundResource(R.drawable.field)
+            input.setPadding(dp(12), dp(12), dp(12), dp(12))
+            input.minHeight = dp(48)
+            input.hint = if (rows > 1) "Escreva aqui…" else ""
+            input.setText(value)
+            input.gravity = Gravity.TOP
+            input.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            input.minLines = rows
+            input.setLineSpacing(5f, 1.15f)
+            fields.addView(input)
+            return input
+        }
+
+        fun choice(values: List<String>, selected: String): Spinner {
+            val spinner = Spinner(this@MainActivity)
+            spinner.options(values, selected)
+            spinner.minimumHeight = 110
+            fields.addView(spinner)
+            return spinner
+        }
+
+        fun photo(label: String, path: String): () -> String {
+            var file = path
+            val preview = ImageView(this@MainActivity)
+            fields.addView(preview, -1, dp(160))
+            image(preview, file)
+            if (file.isBlank()) {
+                preview.isVisible = true
+                preview.setImageResource(R.drawable.immersive)
+            }
+            fields.button(label) {
+                picture = { file = it; image(preview, file) }
+                picker.launch("image/*")
+            }
+            return { file }
+        }
+
+        fun delete(run: () -> Unit) {
+            tools.button("Excluir") {
+                AlertDialog.Builder(this@MainActivity).setTitle("Excluir definitivamente?")
+                    .setNegativeButton("Cancelar", null).setPositiveButton("Excluir") { _, _ ->
+                        onClose = {}
+                        dialog.dismiss()
+                        run()
+                    }.show()
+            }
+        }
+    }
+    private fun editBook(old: Book?) {
+        lifecycleScope.launch {
+            val foundation = old?.let { vm.db.related(it.id, WORLD, "Fundamentos").firstOrNull() }
+            bookForm(old, foundation)
+        }
+    }
+
+    private fun bookForm(old: Book?, foundation: Entry?) {
+        val form = Form(if (old == null) "Nova história" else "Detalhes da história")
+        val fields = form.fields
+        val pages = mutableListOf(0)
+        fun input(title: String, value: String, hint: String, explanation: String, rows: Int = 1): EditText {
+            val field = form.field(title, value, rows)
+            field.hint = hint
+            form.note(explanation)
+            return field
+        }
+        val name = input("Título da história", old?.title.orEmpty(), "Nome da obra",
+            "Escolha o nome que identificará sua história na biblioteca.")
+        var selected = old?.mode ?: filter.ifBlank { AUTHOR }
+        form.note("Modo narrativo")
+        if (old == null) {
+            form.note("Autor\nA inteligência artificial atua como sua coautora, ajudando a desenvolver capítulos, personagens, diálogos e ideias. Você mantém o controle criativo da história.")
+            form.note("Narrador\nA inteligência artificial conduz a narrativa, desenvolve acontecimentos e interpreta os personagens. Você pode orientar os rumos da história enquanto a narrativa avança.")
+            form.note("Imersivo\nVocê assume o papel de um personagem dentro da história. A inteligência artificial interpreta o universo, os demais personagens e as consequências das suas decisões.")
+            val row = LinearLayout(this)
+            fields.addView(row)
+            modes.forEach { label ->
+
+                val button = row.button(label) {
+                    selected = label
+                    for (i in modes.indices) chip(row.getChildAt(i) as Button, modes[i] == selected)
+                }
+                chip(button, label == selected)
+                button.updateLayoutParams<LinearLayout.LayoutParams> { weight = 1f; width = 0 }
+            }
+        } else form.note(selected)
+        pages.add(fields.childCount)
+        val genre = input("Gênero", old?.genre.orEmpty(), "Fantasia, romance ou mistério",
+            "Defina a categoria da história. O gênero orienta a atmosfera, os conflitos e os elementos narrativos presentes na obra.")
+        fields.button("Selecionar gênero") {
+            val choices = arrayOf("Fantasia", "Romance", "Mistério", "Aventura", "Terror", "Ficção científica", "Drama", "Fanfic")
+            AlertDialog.Builder(this).setItems(choices) { _, index -> genre.setText(choices[index]) }.show()
+        }
+        val opening = input("Ponto de partida", old?.opening.orEmpty(),
+            "A história começa em uma academia de magia, durante a cerimônia de admissão dos novos estudantes.",
+            "Descreva onde, quando e em quais circunstâncias sua história começará. A inteligência artificial utilizará essas informações para construir a primeira cena da narrativa.", 3)
+        val summary = input("Sinopse", old?.summary.orEmpty(), "Ideia central e conflitos da obra",
+            "Apresente a ideia central da história, seus principais conflitos e os acontecimentos que deseja desenvolver ao longo da narrativa.", 3)
+        pages.add(fields.childCount)
+        val style = input("Estilo narrativo", old?.style.orEmpty(),
+            "Escrita madura, descrições detalhadas, diálogos naturais e desenvolvimento gradual dos relacionamentos.",
+            "Defina como deseja que sua história seja escrita, incluindo o tom, o ritmo, o nível de detalhes, a perspectiva narrativa e as características dos diálogos.", 3)
+        val universe = input("Fundamentos do universo", foundation?.text.orEmpty(), "Regras, cultura e história do mundo",
+            "Estabeleça as regras e características do universo da história, incluindo sistemas de magia, tecnologia, culturas, sociedades, reinos, acontecimentos históricos e outras informações que a inteligência artificial deverá respeitar.", 4)
+        pages.add(fields.childCount)
+        val cover = form.photo("Escolher capa", old?.cover.orEmpty())
+        form.note("Escolha uma imagem da galeria para identificar a obra na biblioteca.")
+        pages.add(fields.childCount)
+        val player = if (old == null) input("Nome do personagem jogável", "", "Nome do personagem",
+            "Você decide as ações e falas deste personagem.") else null
+        val origin = if (old == null) input("Origem e motivações", "", "Passado e objetivos",
+            "Descreva o que orienta seu personagem.", 3) else null
+        pages.add(fields.childCount)
+        val review = TextView(this).apply { textSize = 18f; setTextColor(getColor(R.color.ink)) }
+        fields.addView(review)
+        var page = 0
+        fun display() {
+            val last = if (selected == IMMERSIVE) 5 else 4
+            for (i in 0 until pages.last()) fields.getChildAt(i).isVisible =
+                page < last && i in pages[page] until pages[page + 1]
+            review.isVisible = page == last
+            review.text = "${name.text}\nModo $selected · ${genre.text}\n\n${opening.text}\n\n${summary.text}\n\n${style.text}\n\n${universe.text}" +
+                if (selected == IMMERSIVE) "\n\n${player?.text}\n${origin?.text}" else ""
+            form.dialog.findViewById<TextView>(R.id.title).text =
+                listOf("Nova história", "Gênero e início", "Estilo e universo", "Capa", "Seu personagem", "Revisar história")[if (page == last) 5 else page]
+            form.save.text = if (page == last) "Criar história" else "Continuar"
+            (fields.parent as ScrollView).scrollTo(0, 0)
+        }
+        if (old == null) {
+            form.tools.button("Voltar") { if (page == 0) form.dialog.dismiss() else { page--; display() } }
+            display()
+        } else {
+            review.isVisible = false
+            form.note("Criada em ${date(old.created)}\nAlterada em ${date(old.updated)}")
+            form.delete { lifecycleScope.launch { vm.db.removeBook(old) } }
+            form.tools.button("Ajustes") { settings() }
+        }
+        form.save.setOnClickListener {
+            if (name.text.isBlank()) { name.error = "Informe o título"; return@setOnClickListener }
+            if (old == null && page == 4 && selected == IMMERSIVE && player?.text.isNullOrBlank()) {
+                player?.error = "Informe o nome"; return@setOnClickListener
+            }
+            if (old == null && page < (if (selected == IMMERSIVE) 5 else 4)) {
+                page++
+                display()
+                return@setOnClickListener
+            }
+            val value = Book(old?.id ?: 0, name.text.toString(), summary.text.toString(),
+                genre.text.toString(), style.text.toString(), cover(), old?.created ?: System.currentTimeMillis(),
+                System.currentTimeMillis(), selected, opening.text.toString())
+            val rules = universe.text.toString()
+            if (old == null && vm.running.value) { notice("Aguarde a geração atual."); return@setOnClickListener }
+            form.save.isEnabled = false
+            form.dialog.dismiss()
+            if (old == null) {
+                val sheet = if (selected == IMMERSIVE) Entry(book = 0, kind = PLAYER,
+                    title = player!!.text.toString(), text = JSONObject().put("História pessoal", origin!!.text.toString()).toString(),
+                    status = "Aprovada", audience = PLAYER_ONLY) else null
+                vm.create(value, rules, sheet) { navigate(it) }
+            } else lifecycleScope.launch {
+                vm.db.saveBook(value)
+                if (rules != foundation?.text.orEmpty()) {
+                    val record = foundation ?: Entry(book = old.id, kind = WORLD, title = "Fundamentos", status = "Aprovada")
+                    vm.db.save(record.copy(text = rules), true)
+                }
+                navigate(value, section)
+            }
+        }
+    }
+
+    private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) transfer { Backup(this, vm.db).export(uri) }
+    }
+    private val importFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) AlertDialog.Builder(this).setTitle("Importar histórias?")
+            .setMessage("As histórias serão adicionadas à biblioteca.")
+            .setNegativeButton("Cancelar", null)
+            .setPositiveButton("Importar") { _, _ -> transfer { Backup(this, vm.db).restore(uri) } }.show()
+    }
+    private fun transfer(operation: suspend () -> Unit) {
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) { operation() }
+                notice("Operação concluída.")
+            } catch (error: Exception) {
+                notice("Falha na cópia: ${error.message}")
+            }
+        }
+    }
+    private fun backupOptions() {
+        val screen = Form("Dados e armazenamento")
+        screen.fields.button("Exportar histórias") { export.launch("IAParaHistorias.json") }
+        screen.fields.button("Importar histórias") { importFile.launch(arrayOf("application/json")) }
+        screen.save.text = "Voltar"
+        screen.save.setOnClickListener { screen.dialog.dismiss() }
+    }
+
+    private fun directGemini() {
+        val form = Form("Gemini direto")
+        form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val store = ApiKeyStore(this)
+        val provider: AIProvider = GeminiProvider(store::read)
+        val prefs = vm.preferences
+        val modelKey = "directModel"
+        val previousModel = selectedModel(prefs.getString(modelKey, null) ?: prefs.getString("model", null))
+        form.note("Insira sua chave de API do Gemini para ativar a inteligência artificial. Você precisará realizar esta configuração apenas uma vez.")
+        form.fields.button("Google AI Studio") {
+            val link = android.net.Uri.parse("https://aistudio.google.com/apikey")
+            try { startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, link)) }
+            catch (_: android.content.ActivityNotFoundException) { notice("Abra aistudio.google.com/apikey no navegador.") }
+        }
+        val key = form.field("Chave Gemini", "").apply {
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            imeOptions = android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(1024))
+            hint = if (store.hasKey()) "Insira uma nova chave para substituir" else "Insira a chave"
+        }
+        val toggle = form.fields.button("Mostrar chave") {}
+        toggle.setOnClickListener {
+            val show = key.transformationMethod != null
+            key.transformationMethod = if (show) null else android.text.method.PasswordTransformationMethod.getInstance()
+            key.setSelection(key.length())
+            toggle.text = if (show) "Ocultar chave" else "Mostrar chave"
+        }
+        val progress = ProgressBar(this).apply { isVisible = false }
+        form.fields.addView(progress, -1, dp(40))
+        val message = TextView(this).apply {
+            textSize = 16f
+            setTextColor(getColor(R.color.ink))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        form.fields.addView(message)
+        val modelLabel = TextView(this).apply {
+            text = "Modelo disponível"
+            textSize = 16f
+            setTextColor(getColor(R.color.ink))
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        form.fields.addView(modelLabel)
+        val select = form.choice(listOf(previousModel), previousModel)
+        val defaultPrompt = "Escreva um pequeno parágrafo sobre uma cidade futurista."
+        val testPromptLabel = TextView(this).apply {
+            text = "Mensagem de teste"
+            textSize = 16f
+            setTextColor(getColor(R.color.ink))
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        form.fields.addView(testPromptLabel)
+        val testPrompt = EditText(this).apply {
+            setBackgroundResource(R.drawable.field)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            minHeight = dp(48)
+            minLines = 2
+            gravity = Gravity.TOP
+            hint = defaultPrompt
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or
+                InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setLineSpacing(5f, 1.15f)
+        }
+        form.fields.addView(testPrompt)
+        val test = form.fields.button("Testar geração") {}
+        val result = TextView(this).apply {
+            textSize = 18f
+            setTextColor(getColor(R.color.ink))
+            typeface = Typeface.SERIF
+            setPadding(0, dp(10), 0, dp(8))
+        }
+        form.fields.addView(result)
+        val remove = form.tools.button("Remover chave") {}
+        val cancel = form.tools.button("Cancelar") {}
+        var operation: Job? = null
+        fun controls(busy: Boolean) {
+            val saved = store.hasKey()
+            progress.isVisible = busy
+            cancel.isVisible = busy
+            key.isEnabled = !busy
+            toggle.isEnabled = !busy
+            remove.isVisible = saved
+            remove.isEnabled = !busy && saved
+            form.save.isEnabled = !busy
+            modelLabel.isVisible = saved
+            select.isEnabled = !busy
+            select.isVisible = saved
+            testPromptLabel.isVisible = saved
+            testPrompt.isVisible = saved
+            testPrompt.isEnabled = !busy
+            test.isVisible = saved
+            test.isEnabled = !busy && saved
+        }
+        fun perform(block: suspend () -> Unit) {
+            if (operation?.isActive == true) return
+            controls(true)
+            result.text = ""
+            operation = lifecycleScope.launch {
+                try { block() }
+                catch (e: CancellationException) {
+                    message.text = "Operação cancelada."
+                    throw e
+                } catch (_: Exception) {
+                    message.text = failureMessage(Failure.STORAGE)
+                } finally { controls(false) }
+            }
+        }
+        form.onClose = { operation?.cancel(); key.text.clear() }
+        cancel.setOnClickListener { operation?.cancel() }
+        form.save.text = "Validar e salvar"
+        form.save.setOnClickListener {
+            val value = key.text.toString().trim()
+            if (value.isEmpty()) { message.text = "Insira sua chave Gemini."; return@setOnClickListener }
+            perform {
+                message.text = "Consultando os modelos disponíveis…"
+                when (val validation = provider.validate(value)) {
+                    is ModelResult.Error -> message.text = failureMessage(validation.reason)
+                    is ModelResult.Available -> {
+
+                        withContext(Dispatchers.IO) { store.save(value) }
+                        key.text.clear()
+                        key.hint = "Insira uma nova chave para substituir"
+                        val chosen = previousModel
+                        val options = validation.models
+                        prefs.edit().putStringSet("directAvailable", options.toSet()).apply()
+                        if (chosen in options) {
+                            select.options(options, chosen.orEmpty())
+                            message.text = "Chave validada e salva. Escolha o modelo para testar."
+                        } else {
+                            select.options(listOf("Escolha um modelo") + options)
+                            message.text = "Chave salva. O modelo anterior está indisponível. Selecione uma alternativa."
+                        }
+                    }
+                }
+            }
+        }
+        remove.setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Remover a chave deste aparelho?")
+                .setNegativeButton("Cancelar", null).setPositiveButton("Remover") { _, _ ->
+                    perform {
+                        withContext(Dispatchers.IO) { store.remove() }
+                        key.text.clear()
+                        key.hint = "Insira a chave"
+                        message.text = "Chave removida."
+                        prefs.edit().remove(modelKey).remove("directAvailable").apply()
+                    }
+                }.show()
+        }
+        test.setOnClickListener {
+            val model = select.selectedItem.toString()
+            if (model !in GeminiModels.freeText) { message.text = "Escolha um modelo."; return@setOnClickListener }
+            if (key.text.isNotBlank()) { message.text = "Valide e salve a nova chave antes de testar."; return@setOnClickListener }
+            prefs.edit().putString(modelKey, model).putString("model", model).apply()
+            perform {
+                message.text = "Gerando pelo Gemini…"
+                val customPrompt = testPrompt.text.toString().trim().ifEmpty { defaultPrompt }
+                provider.generate(GenerationRequest(customPrompt, model))
+                    .collect { event ->
+                        when (event) {
+                            is GenerationEvent.Fragment -> result.append(event.text)
+                            GenerationEvent.Complete -> message.text = "Geração concluída com $model."
+                            is GenerationEvent.Error -> message.text = failureMessage(event.reason)
+                        }
+                    }
+            }
+        }
+        message.text = if (store.hasKey()) "Chave salva neste aparelho." else "Nenhuma chave salva."
+        controls(false)
+        if (store.hasKey()) {
+            val options = GeminiModels.freeText.filter { it in prefs.getStringSet("directAvailable", emptySet()).orEmpty() }
+            if (previousModel in options) select.options(options, previousModel)
+            else select.options(listOf("Escolha um modelo") + options)
+        }
+    }
+
+    private fun settings() {
+        val form = Form("Configurações")
+        val prefs = vm.preferences
+        form.fields.button("Gemini direto") { directGemini() }
+        form.fields.button("Aparência") {
+            AlertDialog.Builder(this).setTitle("Aparência").setSingleChoiceItems(
+                arrayOf("Pergaminho Antigo", "Sombrio Moderno"), if (dark) 1 else 0
+            ) { dialog, index ->
+                prefs.edit().putBoolean("dark", index == 1).apply()
+                dialog.dismiss()
+                form.dialog.dismiss()
+                recreate()
+            }.show()
+        }
+        form.fields.button("Dados e armazenamento") { backupOptions() }
+        form.fields.button("Sobre") { read("IAParaHistorias", "Versão 2.6 · Biblioteca local e coautoria com IA") }
+        val preference = form.field("Preferências de escrita", prefs.getString("writing", "").orEmpty(), 2)
+        val reading = form.field("Tamanho do texto (14 a 30)", prefs.getInt("font", 19).toString())
+        reading.inputType = InputType.TYPE_CLASS_NUMBER
+        val models = GeminiModels.freeText.filter { it in prefs.getStringSet("directAvailable", GeminiModels.freeText.toSet()).orEmpty() }
+        val choices = models.ifEmpty { GeminiModels.freeText }
+        fun select(label: String, key: String): Spinner {
+            form.fields.addView(TextView(this).apply { text = label })
+            val pref = if (key == "model") prefs.getString("directModel", null) else null
+            val chosen = selectedModel(pref ?: prefs.getString(key, null))
+            return if (chosen in choices) form.choice(choices, chosen) else form.choice(listOf("Escolha um modelo") + choices, "Escolha um modelo")
+        }
+        val model = select("Modelo de escrita e conversa", "model")
+        val memory = select("Modelo de memória", "memory")
+        val limit = form.field("Contexto em caracteres", prefs.getInt("limit", 16000).toString())
+        limit.inputType = InputType.TYPE_CLASS_NUMBER
+        form.save.setOnClickListener {
+            val size = limit.text.toString().toIntOrNull()
+            if (size == null || size !in 2000..200000) {
+                limit.error = "Use de 2.000 a 200.000 caracteres"
+                return@setOnClickListener
+            }
+            if (model.selectedItem !in choices || memory.selectedItem !in choices) {
+                notice("Selecione os modelos disponíveis."); return@setOnClickListener
+            }
+            prefs.edit().putString("writing", preference.text.toString()).putInt("font", (reading.text.toString().toIntOrNull() ?: 19).coerceIn(14, 30))
+                .putString("model", model.selectedItem.toString()).putString("directModel", model.selectedItem.toString())
+                .putString("memory", memory.selectedItem.toString())
+                .remove("url").putInt("limit", size).apply()
+            form.dialog.dismiss()
+        }
+    }
+
+    private fun createEntry(current: Book, kind: String, text: String = "", status: String = "") {
+        lifecycleScope.launch {
+            val number = if (kind in listOf(CHAPTER, SCENE, TIMELINE)) (vm.db.entries(current.id, kind).first().lastOrNull()?.number ?: 0) + 1 else 0
+            val entry = Entry(book = current.id, kind = kind, number = number, text = text,
+                status = status.ifBlank { if (kind == CHAPTER || kind == SCENE) DRAFT else states.first() },
+                audience = if (kind in listOf(PLAYER, DIARY, ITEMS)) PLAYER_ONLY else PUBLIC)
+            if (kind == PLAYER) {
+                val existing = vm.db.entries(current.id, PLAYER).first().firstOrNull()
+                if (existing != null) { editEntry(existing); return@launch }
+            }
+            if (kind == CHAPTER) {
+                val created = vm.db.save(entry.copy(title = "Capítulo $number"))
+                editEntry(created)
+            } else editEntry(entry)
+        }
+    }
+
+    private fun editEntry(old: Entry) {
+        if (old.kind == CHAPTER) {
+            chapter(old)
+            return
+        }
+        if (old.kind == SCENE && old.id != 0L) lifecycleScope.launch { vm.db.activate(old.book, old.id) }
+        val form = Form(old.kind)
+        val character = old.kind in listOf(CHARACTER, PLAYER)
+        if (old.sourceId > 0) form.note("Origem: ${old.origin} · mensagem ${old.sourceId}")
+        val name = form.field(if (character) "Nome" else "Título", old.title)
+        if (old.kind in listOf(MEMORY, KNOWLEDGE)) form.note("Categoria")
+        val category = when (old.kind) {
+            MEMORY -> form.choice(categories, old.category)
+            KNOWLEDGE -> form.choice(knowledgeTypes, old.category)
+            else -> null
+        }
+        form.note("Estado")
+        val status = form.choice(if (old.kind == SCENE) listOf(DRAFT) + states else states, old.status)
+        val audience = if (old.kind in listOf(KNOWLEDGE, MEMORY, LINKS, WORLD, RULES, TIMELINE, LOCATIONS)) {
+            form.note("Quem conhece esta informação?")
+            val picker = form.choice(listOf(PUBLIC, PRIVATE, PLAYER_ONLY), old.audience)
+            lifecycleScope.launch {
+                val names = vm.db.entries(old.book, CHARACTER).first().map { it.title }
+                picker.options((listOf(PUBLIC, PRIVATE, PLAYER_ONLY) + names).distinct(),
+                    if (old.id == 0L && old.kind == KNOWLEDGE) PLAYER_ONLY else old.audience)
+            }
+            picker
+        } else null
+        val order = if (old.kind in listOf(TIMELINE, SCENE)) form.field("Ordem", old.number.toString()) else null
+        order?.inputType = InputType.TYPE_CLASS_NUMBER
+        val photo = if (character) form.photo("Imagem", old.image) else null
+        val data = if (character && old.text.isNotEmpty()) JSONObject(old.text) else JSONObject()
+        val attributes = if (character) profile.associateWith { form.field(it, data.optString(it), 2) } else emptyMap()
+        val body = if (!character) form.field("Conteúdo", old.text, 6) else null
+        if (old.id != 0L) {
+            form.delete { lifecycleScope.launch { vm.db.remove(old) } }
+            form.tools.button("Histórico") {
+                lifecycleScope.launch {
+                    val versions = vm.db.versions(old.book, old.id)
+                    if (versions.isEmpty()) { notice("Ainda não há versões anteriores."); return@launch }
+                    AlertDialog.Builder(this@MainActivity).setTitle("Restaurar registro")
+                        .setItems(versions.map { "${date(it.time)} · ${it.status} · ${it.text.take(70)}" }.toTypedArray()) { _, index ->
+                            vm.save(versions[index].copy(id = old.id, parent = old.parent, kind = old.kind), true)
+                            form.dialog.dismiss()
+                        }.show()
+                }
+            }
+        }
+        form.save.setOnClickListener {
+            if (name.text.isBlank()) {
+                name.error = "Informe um título ou nome"
+                return@setOnClickListener
+            }
+            val content = body?.text?.toString() ?: JSONObject(attributes.mapValues { it.value.text.toString() }).toString()
+            val item = old.copy(title = name.text.toString().trim(), text = content, image = photo?.invoke().orEmpty(),
+                number = order?.text?.toString()?.toIntOrNull() ?: old.number,
+                audience = when {
+                    old.kind == CHARACTER -> name.text.toString().trim()
+                    category?.selectedItem == "Segredos" && audience?.selectedItem == PUBLIC -> PRIVATE
+                    else -> audience?.selectedItem?.toString() ?: old.audience
+                },
+                category = category?.selectedItem?.toString().orEmpty(), status = status.selectedItem.toString())
+            lifecycleScope.launch {
+                val conflict = vm.db.related(old.book, old.kind, item.title).firstOrNull { item.conflicts(it) }
+                fun commit() { vm.save(item, true); form.dialog.dismiss() }
+                if (conflict == null) commit() else AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Possível contradição").setMessage("Registro anterior: ${conflict.text}\n\nNovo: ${item.text}")
+                    .setNegativeButton("Revisar", null).setPositiveButton("Manter ambos") { _, _ -> commit() }
+                    .setNeutralButton("Corrigir") { _, _ ->
+                        vm.save(item.copy(id = conflict.id, status = "Corrigida"), true)
+                        form.dialog.dismiss()
+                    }.show()
+            }
+        }
+    }
+
+    private fun read(title: String, content: String) {
+        val form = Form(title)
+        form.fields.addView(TextView(this).apply {
+            text = content
+            textSize = vm.preferences.getInt("font", 19).toFloat()
+            typeface = android.graphics.Typeface.SERIF
+            setLineSpacing(8f, 1.25f)
+            setTextIsSelectable(true)
+        })
+        form.save.text = "Voltar"
+        form.save.setOnClickListener { form.dialog.dismiss() }
+    }
+
+    private fun chapter(old: Entry) {
+        lifecycleScope.launch { vm.db.activate(old.book, old.id) }
+        val form = Form("Modo Autor")
+        form.note(book?.title.orEmpty())
+        val title = form.field("Título", old.title)
+        val number = form.field("Ordem", old.number.toString())
+        number.inputType = InputType.TYPE_CLASS_NUMBER
+        val body = form.field("Escreva aqui…", old.text, 14)
+        body.typeface = android.graphics.Typeface.SERIF
+        body.textSize = vm.preferences.getInt("font", 19).toFloat()
+        var latest = old
+        var first = true
+        var pending: Job? = null
+        fun save(approve: Boolean = false) {
+            pending?.cancel()
+            val item = old.copy(title = title.text.toString(), text = body.text.toString(),
+                number = number.text.toString().toIntOrNull()?.takeIf { it > 0 } ?: latest.number,
+                status = if (approve) OFFICIAL else DRAFT)
+            if (item == latest || !approve && item.copy(status = latest.status) == latest) return
+            vm.save(item, first || approve)
+            first = false
+            latest = item
+        }
+        listOf(title, body, number).forEach { field ->
+            field.doAfterTextChanged {
+                pending?.cancel()
+                pending = lifecycleScope.launch { delay(450); save() }
+            }
+        }
+
+        form.onClose = { save() }
+        form.save.text = "Salvar e fechar"
+        form.save.setOnClickListener { save(); form.dialog.dismiss() }
+        form.tools.button("Prévia") { read(title.text.toString(), body.text.toString()) }
+        form.tools.button("Aprovar capítulo") {
+            if (body.text.isBlank()) notice("O capítulo está vazio.")
+            else {
+                save(true)
+                form.dialog.dismiss()
+            }
+        }
+        form.tools.button("Histórico") {
+            save()
+            lifecycleScope.launch {
+                val versions = vm.db.versions(old.book, old.id)
+                if (versions.isEmpty()) {
+                    notice("Ainda não há versões anteriores.")
+                    return@launch
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("Restaurar como rascunho")
+                    .setItems(versions.map { "${date(it.time)} · ${it.status}\n${it.text.take(80)}" }.toTypedArray()) { _, index ->
+                        val version = versions[index]
+                        title.setText(version.title)
+                        number.setText(version.number.toString())
+                        body.setText(version.text)
+                        first = true
+                        save()
+                    }.show()
+            }
+        }
+        for (operation in listOf("Reescrever", "Trecho", "Analisar")) {
+            form.tools.button(operation) {
+                val start = body.selectionStart
+                val end = body.selectionEnd
+                if (operation == "Trecho" && (start < 0 || end <= start)) {
+                    notice("Selecione o trecho no editor.")
+                    return@button
+                }
+                val input = EditText(this)
+                input.hint = "Orientações para a coautora"
+                AlertDialog.Builder(this).setTitle(operation).setView(input)
+                    .setNegativeButton("Cancelar", null).setPositiveButton("Enviar") { _, _ ->
+                        if (vm.running.value) {
+                            notice("Uma geração está em andamento.")
+                            return@setPositiveButton
+                        }
+                        val count = wordCount() ?: return@setPositiveButton
+                        val source = if (operation == "Trecho") body.text.substring(start, end) else body.text.toString()
+                        save()
+                        form.dialog.dismiss()
+                        vm.ask(book!!, input.text.toString().ifBlank { operation }, operation, count, source, old.id, start, end, body.text.toString())
+                        navigate(book)
+                    }.show()
+            }
+        }
+        form.delete { pending?.cancel(); lifecycleScope.launch { vm.db.remove(old) } }
+    }
+
+    private fun message(item: Entry) {
+        val current = book ?: return
+        if (item.book != current.id || item.status == "Gerando") return
+        if (item.category == OPENING && item.status != SUGGESTION) {
+            AlertDialog.Builder(this).setTitle("Abertura da história").setMessage(item.status)
+                .setNegativeButton("Fechar", null)
+                .setPositiveButton("Tentar novamente") { _, _ ->
+                    vm.ask(current, "Inicie a história com os dados cadastrados.", OPENING, 350,
+                        viewer = if (current.mode == IMMERSIVE) PUBLIC else "")
+                }.show()
+            return
+        }
+        if (item.text.isBlank()) {
+            AlertDialog.Builder(this).setMessage(item.status).setNeutralButton("Tentar novamente") { _, _ ->
+                val previous = items.filterIsInstance<Entry>().lastOrNull { it.id < item.id && it.title == "Você" }
+                if (previous != null && item.parent == 0L) vm.ask(current, previous.text, previous.status, wordCount() ?: return@setNeutralButton, viewer = if (current.mode == IMMERSIVE) item.audience else "")
+                else notice("Abra o capítulo e envie a solicitação novamente.")
+            }.setPositiveButton("Excluir") { _, _ ->
+                lifecycleScope.launch { vm.db.remove(item) }
+            }.setNegativeButton("Fechar", null).show()
+            return
+        }
+        val options = mutableListOf("Ler", "Guardar na memória", "Planejamento")
+        if (current.mode == AUTHOR) options.add("Criar capítulo") else {
+            options.add("Salvar como cena")
+            if (current.mode == IMMERSIVE) options.add("Diário")
+        }
+        if (item.category in listOf("Reescrever", "Trecho", "Continuar") && item.status == SUGGESTION) {
+            options.add("Comparar versões")
+            options.add("Aplicar ao capítulo")
+        }
+        options.add("Excluir mensagem")
+        AlertDialog.Builder(this).setItems(options.toTypedArray()) { _, index ->
+            val state = if (item.title == "Você") states.first() else SUGGESTION
+            when (options[index]) {
+                "Ler" -> read(item.title, item.text)
+                "Guardar na memória", "Diário" -> editEntry(Entry(book = current.id, kind = if (options[index] == DIARY) DIARY else MEMORY,
+                    text = item.text, status = state, origin = item.title, sourceId = item.id,
+                    audience = if (options[index] == DIARY) PLAYER_ONLY else item.audience))
+                "Planejamento" -> createEntry(current, PLAN, item.text, state)
+                "Criar capítulo" -> createEntry(current, CHAPTER, item.text)
+                "Salvar como cena" -> createEntry(current, SCENE, item.text, DRAFT)
+                "Comparar versões" -> lifecycleScope.launch {
+                    val original = vm.db.get(item.book, item.parent) ?: return@launch
+                    read("Revisão da coautora", "Original\n${original.text}\n\nProposta\n${item.text}")
+                }
+                "Aplicar ao capítulo" -> lifecycleScope.launch {
+                    val revised = vm.db.applySuggestion(item)
+                    if (revised == null) {
+                        notice("O capítulo mudou. Gere uma nova sugestão.")
+                        return@launch
+                    }
+                    navigate(current, CHAPTER)
+                    chapter(revised)
+                }
+                else -> AlertDialog.Builder(this).setTitle("Excluir mensagem?").setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Excluir") { _, _ -> lifecycleScope.launch { vm.db.remove(item) } }.show()
+            }
+        }.show()
+    }
+}

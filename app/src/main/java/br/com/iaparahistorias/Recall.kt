@@ -1,0 +1,115 @@
+package br.com.iaparahistorias
+
+import java.text.Normalizer
+import kotlin.math.sqrt
+
+const val AUTHOR = "Autor"
+const val NARRATOR = "Narrador"
+const val IMMERSIVE = "Imersivo"
+const val SCENE = "Cenas"
+const val PLAYER = "Meu personagem"
+const val DIARY = "Diário"
+const val ITEMS = "Pertences"
+const val WORLD = "Universo"
+const val RULES = "Regras"
+const val LOCATIONS = "Locais"
+const val TIMELINE = "Cronologia"
+const val LINKS = "Relacionamentos"
+const val ARCS = "Arcos"
+const val KNOWLEDGE = "Conhecimento"
+const val PUBLIC = "Público"
+const val PRIVATE = "Reservado"
+const val PLAYER_ONLY = "Jogador"
+val modes = listOf(AUTHOR, NARRATOR, IMMERSIVE)
+val worldSections = listOf(WORLD, LOCATIONS, RULES, TIMELINE, LINKS, PLAN, ARCS)
+val knowledgeTypes = listOf("Sabe", "Acredita", "Rumor", "Segredo", "Desconhece")
+
+fun Book.sections(): List<String> {
+    val base = when (mode) {
+        AUTHOR -> listOf(CHAT, CHAPTER, CHARACTER, MEMORY)
+        NARRATOR -> listOf(CHAT, SCENE, CHARACTER, MEMORY)
+        else -> listOf(CHAT, PLAYER, DIARY, ITEMS, LINKS, KNOWLEDGE, SCENE, CHARACTER, MEMORY)
+    }
+    return (base + worldSections + KNOWLEDGE).distinct()
+}
+
+fun Entry.visibleTo(viewer: String): Boolean {
+    if (viewer.isBlank()) return true
+    if (status == DISCARDED || category == "Desconhece") return false
+    if (kind == CHAT) return audience == viewer
+    if (kind == CHARACTER) return audience == viewer && viewer != PUBLIC
+    if (kind == PLAYER || kind == DIARY || kind == ITEMS) return viewer == PLAYER_ONLY
+    return audience == PUBLIC || audience == viewer
+}
+
+fun Entry.conflicts(other: Entry): Boolean =
+    id != other.id && book == other.book && kind == other.kind && category == other.category &&
+        audience == other.audience && title.trim().equals(other.title.trim(), true) &&
+        status in facts && other.status in facts && text.trim() != other.text.trim()
+
+val facts = setOf("Aprovada", "Já ocorreu", "Corrigida", OFFICIAL)
+
+object Recall {
+    private val tokens = Regex("[a-z0-9]{2,}")
+    private val accents = Regex("\\p{M}")
+    private val stop = "que para com uma dos das por como sobre capitulo escreva historia desenvolva onde qual quando mais este essa ele ela seu sua seus suas foi nao ao da de do os as em um no na se eu meu minha".split(" ").toSet()
+    private val groups = listOf(
+        "morte morreu morrer morto morta faleceu falecimento obito",
+        "casa lar residencia moradia domicilio",
+        "rei monarca soberano regente soberana rainha",
+        "irma irmao irmaos fraternal",
+        "segredo secreto oculto escondido sigilo confidencial",
+        "barco navio embarcacao veleiro",
+        "fuga fugiu escapar escapou fugir",
+        "ferida ferimento machucado ferido ferida lesao",
+        "arma espada lamina punhal adaga",
+        "medo temor receio pavor terror",
+        "viagem jornada trajeto percurso",
+        "sumiu desapareceu desaparecimento desaparecido desaparecida",
+        "promessa juramento prometeu jurou",
+        "amigo amiga amizade companheiro companheira",
+        "cidade vila povoado municipio",
+        "pai papai progenitor", "mae mamae progenitora",
+        "roubo furto roubou furtou", "amor paixao romance apaixonado",
+        "conflito briga disputa confronto", "guerra batalha combate",
+        "magia feitico encantamento feiticaria", "dinheiro ouro moedas fortuna",
+        "floresta bosque mata", "prisao cadeia carcere", "cavalo montaria",
+        "veneno envenenamento toxina", "identidade nome apelido"
+    ).flatMap { group -> group.split(" ").map { it to group.substringBefore(' ') } }.toMap()
+
+    fun terms(value: String): Set<String> = tokens.findAll(
+        Normalizer.normalize(value.lowercase(), Normalizer.Form.NFD).replace(accents, "")
+    ).map { it.value }.filterNot { it in stop }.toSet()
+
+    // Sparse concept embeddings. Each dimension represents a concept or a local entity.
+    private fun vector(terms: Set<String>) = terms.map { groups[it] ?: it }.toSet()
+
+    fun similar(query: String, text: String): Boolean =
+        vector(terms(query)).intersect(vector(terms(text))).isNotEmpty()
+
+    fun rank(query: String, hits: List<Hit>): List<Hit> {
+        val exact = terms(query)
+        val input = vector(exact)
+        val linked = hits.filter { it.kind == LINKS || it.kind == CHARACTER }
+            .filter { hit -> vector(terms(hit.body)).intersect(input).size >= 2 }
+            .flatMap { terms(it.title) }.toSet()
+        return hits.mapNotNull { hit ->
+            val words = terms(hit.body)
+            val concept = vector(words)
+            val shared = input.count { it in concept }
+            val literal = exact.count { it in words }
+            val relation = linked.count { it in words }
+            if (shared + relation == 0) return@mapNotNull null
+            val score = (shared + literal + relation * .65) / sqrt(1.0 + concept.size)
+            hit to score
+        }.sortedByDescending { it.second }.map { it.first }
+    }
+
+    fun summary(text: String): String {
+        val sentences = text.split(Regex("(?<=[.!?])\\s+|\\n+")).filter { it.isNotBlank() }
+        if (sentences.isEmpty()) return ""
+        val relevant = sentences.filter { it.contains(Regex("segredo|promet|jurou|morreu|descobriu|revelou|decidiu", RegexOption.IGNORE_CASE)) }
+        return (listOf(sentences.first()) + relevant.take(2) + sentences.last()).distinct()
+            .joinToString(" ").take(520)
+    }
+}
