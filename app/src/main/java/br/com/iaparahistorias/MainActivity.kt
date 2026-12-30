@@ -739,7 +739,6 @@ class MainActivity : ComponentActivity() {
 
     private fun geminiKey() {
         val form = Form("Chave da API do Gemini")
-        form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val store = ApiKeyStore(this)
         val provider: AIProvider = GeminiProvider(store::read)
         val prefs = vm.preferences
@@ -927,7 +926,6 @@ class MainActivity : ComponentActivity() {
     private fun updateOptions() {
         updates.dismissOffer()
         val form = Form("Atualizações")
-        form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         form.note("Versão instalada ${updates.version}")
         val token = form.field("Token do GitHub", "").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
