@@ -2,7 +2,8 @@ package br.com.iaparahistorias
 
 import kotlinx.coroutines.flow.Flow
 
-data class GenerationRequest(val prompt: String, val model: String, val instructions: String = "", val maxTokens: Int = 2048)
+data class GenerationRequest(val prompt: String, val model: String, val instructions: String = "", val maxTokens: Int = 2048,
+                             val json: Boolean = false)
 
 sealed interface GenerationEvent {
     data class Fragment(val text: String) : GenerationEvent

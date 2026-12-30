@@ -11,8 +11,8 @@ android {
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 11
-        versionName = providers.gradleProperty("releaseName").getOrElse("2.9")
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 12
+        versionName = providers.gradleProperty("releaseName").getOrElse("3.0")
     }
 }
 dependencies {

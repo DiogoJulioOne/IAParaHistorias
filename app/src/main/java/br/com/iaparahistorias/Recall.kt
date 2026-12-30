@@ -21,8 +21,8 @@ const val PUBLIC = "Público"
 const val PRIVATE = "Reservado"
 const val PLAYER_ONLY = "Jogador"
 val modes = listOf(AUTHOR, NARRATOR, IMMERSIVE)
-val worldSections = listOf(WORLD, LOCATIONS, RULES, TIMELINE, LINKS, PLAN, ARCS)
-val knowledgeTypes = listOf("Sabe", "Acredita", "Rumor", "Segredo", "Desconhece")
+val worldSections = listOf(ORGANIZATION, PENDING, WORLD, LOCATIONS, RULES, TIMELINE, LINKS, PLAN, ARCS)
+val knowledgeTypes = listOf("Sabe", "Acredita", "Suspeita", "Rumor", "Informação falsa", "Segredo", "Desconhece")
 
 fun Book.sections(): List<String> {
     val base = when (mode) {
@@ -34,18 +34,15 @@ fun Book.sections(): List<String> {
 }
 
 fun Entry.visibleTo(viewer: String): Boolean {
+    if (!isCurrent()) return false
     if (viewer.isBlank()) return true
-    if (status == DISCARDED || category == "Desconhece") return false
     if (kind == CHAT) return audience == viewer
-    if (kind == CHARACTER) return audience == viewer && viewer != PUBLIC
+    if (kind == CHARACTER) return viewer != PUBLIC && (audience == viewer || names().contains(viewer.trim().lowercase()))
     if (kind == PLAYER || kind == DIARY || kind == ITEMS) return viewer == PLAYER_ONLY
     return audience == PUBLIC || audience == viewer
 }
 
-fun Entry.conflicts(other: Entry): Boolean =
-    id != other.id && book == other.book && kind == other.kind && category == other.category &&
-        audience == other.audience && title.trim().equals(other.title.trim(), true) &&
-        status in facts && other.status in facts && text.trim() != other.text.trim()
+fun Entry.conflicts(other: Entry): Boolean = incompatible(other)
 
 val facts = setOf("Aprovada", "Já ocorreu", "Corrigida", OFFICIAL)
 
@@ -83,6 +80,12 @@ object Recall {
 
     // Sparse concept embeddings. Each dimension represents a concept or a local entity.
     private fun vector(terms: Set<String>) = terms.map { groups[it] ?: it }.toSet()
+
+    fun searchTerms(query: String): Set<String> {
+        val terms = terms(query)
+        val concepts = vector(terms)
+        return terms + groups.filterValues { it in concepts }.keys
+    }
 
     fun similar(query: String, text: String): Boolean =
         vector(terms(query)).intersect(vector(terms(text))).isNotEmpty()

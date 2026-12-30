@@ -246,7 +246,7 @@ class MainActivity : ComponentActivity() {
             return
         }
         if (tab == MEMORY) {
-            listOf("Todos", "Aprovada", SUGGESTION, "Corrigida").forEach { label ->
+            listOf("Todos", "Aprovada", SUGGESTION, "Corrigida", REVIEW).forEach { label ->
                 tabs.button(label) { query.setText(if (label == "Todos") "" else label) }
             }
             tabs.button("Contexto") {
@@ -278,6 +278,7 @@ class MainActivity : ComponentActivity() {
         button.textSize = 14f
         button.minimumWidth = 0
         button.minWidth = 0
+
 
         button.updateLayoutParams<LinearLayout.LayoutParams> { if (weight == 0f) width = dp(if (button.text.length >= 8) 96 else 78) }
     }
@@ -339,7 +340,7 @@ class MainActivity : ComponentActivity() {
                 is Book -> (filter.isEmpty() || it.mode == filter) &&
                     "${it.title} ${it.genre} ${it.summary}".contains(term, true)
                 is Entry -> "${it.title} ${it.text} ${it.status} ${it.category}".contains(term, true) ||
-                    section == MEMORY && Recall.similar(term, "${it.title} ${it.text}")
+                    section == MEMORY && (it.layer().label.contains(term, true) || Recall.similar(term, "${it.title} ${it.text}"))
                 else -> false
             }
         }
@@ -458,7 +459,7 @@ class MainActivity : ComponentActivity() {
                 is Entry -> {
                     card.setOnLongClickListener(null)
                     name.text = if (item.kind == CHAPTER) "${item.number}. ${item.title}" else item.title
-                    info.text = listOf(item.category, item.status, item.usage).filter { it.isNotBlank() }.joinToString(" · ")
+                    info.text = listOf(if (item.kind == CHAT) "" else item.layer().label, item.category, item.status, item.usage).filter { it.isNotBlank() }.joinToString(" · ")
                     body.text = if (item.category == OPENING && item.status != SUGGESTION && item.status != "Gerando") "Toque para tentar novamente" else if (item.kind in listOf(CHARACTER, PLAYER)) JSONObject(item.text).optString("Personalidade") else item.text
                     image(cover, if (item.kind in listOf(CHARACTER, PLAYER)) item.image else "")
                     card.setOnClickListener { if (item.kind == CHAT) message(item) else editEntry(item) }
@@ -550,6 +551,7 @@ class MainActivity : ComponentActivity() {
             fields.addView(spinner)
             return spinner
         }
+
 
         fun photo(label: String, path: String): () -> String {
             var file = path
@@ -773,6 +775,7 @@ class MainActivity : ComponentActivity() {
                 return@setOnClickListener
             }
             form.save.isEnabled = false
+
             key.isEnabled = false
             message.text = "Consultando modelos disponíveis…"
 
@@ -1038,10 +1041,11 @@ class MainActivity : ComponentActivity() {
             return if (chosen in choices) form.choice(choices, chosen) else form.choice(listOf("Escolha um modelo") + choices, "Escolha um modelo")
         }
         val model = select("Modelo de escrita e conversa", "model")
+
         form.note("Usado nas aberturas, conversas, continuações e tarefas de escrita dos três modos.")
 
         val memory = select("Modelo de memória", "memory")
-        form.note("Usado somente quando você escolhe a tarefa Memória na Coautora. Ele sugere registros para sua revisão. A busca local nas histórias funciona sem IA.")
+        form.note("Usado na extração de memórias após turnos concluídos e na tarefa Memória da Coautora. A busca local funciona sem IA.")
         val limit = form.field("Contexto em caracteres", prefs.getInt("limit", 16000).toString())
         limit.inputType = InputType.TYPE_CLASS_NUMBER
         form.save.setOnClickListener {
@@ -1093,17 +1097,19 @@ class MainActivity : ComponentActivity() {
         if (old.kind == SCENE && old.id != 0L) lifecycleScope.launch { vm.db.activate(old.book, old.id) }
         val form = Form(old.kind)
         val character = old.kind in listOf(CHARACTER, PLAYER)
-        if (old.sourceId > 0) form.note("Origem: ${old.origin} · mensagem ${old.sourceId}")
+        if (old.sourceId > 0) form.note("Origem: ${old.origin} · registro ${old.sourceId} · revisão ${old.sourceRevision}")
+        if (old.id != 0L) form.note("${old.layer().label} · Revisão ${old.revision}")
+        if (old.status == REVIEW) form.note("A fonte mudou. Revise este registro antes de aprová-lo novamente.")
         val name = form.field(if (character) "Nome" else "Título", old.title)
         if (old.kind in listOf(MEMORY, KNOWLEDGE)) form.note("Categoria")
         val category = when (old.kind) {
-            MEMORY -> form.choice(categories, old.category)
+            MEMORY -> form.choice((categories + old.category).filter { it.isNotBlank() }.distinct(), old.category)
             KNOWLEDGE -> form.choice(knowledgeTypes, old.category)
             else -> null
         }
         form.note("Estado")
-        val status = form.choice(if (old.kind == SCENE) listOf(DRAFT) + states else states, old.status)
-        val audience = if (old.kind in listOf(KNOWLEDGE, MEMORY, LINKS, WORLD, RULES, TIMELINE, LOCATIONS)) {
+        val status = form.choice(if (old.status == REVIEW) listOf(REVIEW) + states else states, old.status)
+        val audience = if (old.kind in listOf(MEMORY, LINKS, WORLD, RULES, TIMELINE, LOCATIONS, ORGANIZATION, PENDING, PLAN, ARCS)) {
             form.note("Quem conhece esta informação?")
             val picker = form.choice(listOf(PUBLIC, PRIVATE, PLAYER_ONLY), old.audience)
             lifecycleScope.launch {
@@ -1113,8 +1119,63 @@ class MainActivity : ComponentActivity() {
             }
             picker
         } else null
-        val order = if (old.kind in listOf(TIMELINE, SCENE)) form.field("Ordem", old.number.toString()) else null
+        val order = if (old.kind in listOf(TIMELINE, SCENE)) form.field("Ordem cronológica", old.number.toString()) else null
         order?.inputType = InputType.TYPE_CLASS_NUMBER
+        val details = old.details()
+        val fields = mutableMapOf<String, EditText>()
+        fun detail(key: String, label: String) {
+            fields[key] = form.field(label, details.optString(key))
+        }
+        val references = mutableMapOf<String, Spinner>()
+        val choices = mutableMapOf<String, Long>()
+        fun reference(key: String, label: String) {
+            form.note(label)
+            references[key] = form.choice(listOf("Sem vínculo"), "")
+        }
+        if (old.kind in listOf(MEMORY, KNOWLEDGE, LINKS, TIMELINE, PENDING)) {
+            reference("subject", if (old.kind == KNOWLEDGE) "Quem conhece a informação?" else "Entidade envolvida")
+            if (old.kind == LINKS) reference("target", "Relação de quem acima com quem abaixo?")
+            if (old.kind == TIMELINE) reference("depends", "Acontecimento anterior necessário")
+            lifecycleScope.launch {
+                val cast = vm.db.entities(old.book).filter { it.isCurrent() }
+                val events = if (old.kind == TIMELINE) vm.db.entries(old.book, TIMELINE).first()
+                    .filter { it.id != old.id && it.isCurrent() } else emptyList()
+                for ((key, picker) in references) {
+                    val entries = when {
+                        key == "depends" -> events
+                        old.kind == KNOWLEDGE -> cast.filter { it.kind in listOf(CHARACTER, PLAYER) }
+                        else -> cast
+                    }
+                    val names = entries.map { entry ->
+                        val option = "${entry.title} · #${entry.id}"
+                        choices[option] = entry.id
+                        option
+                    }
+                    val selected = entries.indexOfFirst { entry ->
+                        if (details.has(key)) entry.id == details.optLong(key)
+                        else old.kind == KNOWLEDGE && (entry.title == old.audience ||
+                            entry.kind == PLAYER && old.audience == PLAYER_ONLY)
+                    }
+                    picker.options(listOf("Sem vínculo") + names, names.getOrNull(selected).orEmpty())
+                }
+            }
+        }
+        if (old.kind == KNOWLEDGE) {
+            detail("learned", "Como soube")
+            detail("when", "Quando soube, se conhecido")
+        }
+        if (old.kind == TIMELINE) {
+            detail("date", "Data no universo, se conhecida")
+            detail("readerOrder", "Ordem de apresentação ao leitor")
+            detail("presentation", "Apresentação (flashback, revelação ou planejado)")
+            detail("place", "Local")
+            detail("consequences", "Consequências")
+        }
+        if (old.kind in listOf(CHARACTER, LINKS, MEMORY, PENDING)) {
+            detail("date", "Data da mudança, se conhecida")
+            detail("change", "Motivo da mudança ou resolução")
+        }
+        if (old.kind == PENDING) form.note("Use Já ocorreu para encerrar a pendência.")
         val photo = if (character) form.photo("Imagem", old.image) else null
         val data = if (character && old.text.isNotEmpty()) JSONObject(old.text) else JSONObject()
 
@@ -1140,22 +1201,43 @@ class MainActivity : ComponentActivity() {
                 return@setOnClickListener
             }
             val content = body?.text?.toString() ?: JSONObject(attributes.mapValues { it.value.text.toString() }).toString()
+            for ((key, field) in fields) {
+                val value = field.text.toString().trim()
+                if (value.isEmpty()) details.remove(key) else details.put(key, value)
+            }
+            for ((key, picker) in references) {
+                val id = choices[picker.selectedItem.toString()]
+                if (id == null) details.remove(key) else details.put(key, id)
+            }
+            if (old.kind == KNOWLEDGE && !details.has("subject") && old.id == 0L) {
+                notice("Escolha quem conhece a informação.")
+                return@setOnClickListener
+            }
+            if (old.kind == LINKS && details.has("subject") && details.optLong("subject") == details.optLong("target")) {
+                notice("Escolha duas entidades distintas.")
+                return@setOnClickListener
+            }
             val item = old.copy(title = name.text.toString().trim(), text = content, image = photo?.invoke().orEmpty(),
+                metadata = if (details.length() == 0) "" else details.toString(),
                 number = order?.text?.toString()?.toIntOrNull() ?: old.number,
                 audience = when {
 
                     old.kind == CHARACTER -> name.text.toString().trim()
+                    old.kind == KNOWLEDGE -> references["subject"]?.selectedItem?.toString()?.substringBeforeLast(" · #")
+                        ?.takeUnless { it == "Sem vínculo" } ?: old.audience
                     category?.selectedItem == "Segredos" && audience?.selectedItem == PUBLIC -> PRIVATE
                     else -> audience?.selectedItem?.toString() ?: old.audience
                 },
                 category = category?.selectedItem?.toString().orEmpty(), status = status.selectedItem.toString())
             lifecycleScope.launch {
-                val conflict = vm.db.related(old.book, old.kind, item.title).firstOrNull { item.conflicts(it) }
+                val identity = if (item.isEntity()) Identities(vm.db.entities(old.book)).matching(item).firstOrNull() else null
+                val conflict = identity ?: vm.db.comparable(old.book, old.kind, item.title).firstOrNull { item.conflicts(it) }
                 fun commit() { vm.save(item, true); form.dialog.dismiss() }
                 if (conflict == null) commit() else AlertDialog.Builder(this@MainActivity)
                     .setTitle("Possível contradição").setMessage("Registro anterior: ${conflict.text}\n\nNovo: ${item.text}")
                     .setNegativeButton("Revisar", null).setPositiveButton("Manter ambos") { _, _ -> commit() }
-                    .setNeutralButton("Corrigir") { _, _ ->
+                    .setNeutralButton(if (identity != null) "Revisar identidade" else "Corrigir") { _, _ ->
+                        if (identity != null) { editEntry(identity); return@setNeutralButton }
                         vm.save(item.copy(id = conflict.id, status = "Corrigida"), true)
                         form.dialog.dismiss()
                     }.show()
@@ -1184,6 +1266,7 @@ class MainActivity : ComponentActivity() {
         val number = form.field("Ordem", old.number.toString())
         number.inputType = InputType.TYPE_CLASS_NUMBER
         val body = form.field("Escreva aqui…", old.text, 14)
+
         body.typeface = android.graphics.Typeface.SERIF
         body.textSize = vm.preferences.getInt("font", 19).toFloat()
         var latest = old

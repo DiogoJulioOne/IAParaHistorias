@@ -16,10 +16,12 @@ internal data class GenerationTiming(
 )
 
 class Studio internal constructor(app: Application, val db: Library, provider: AIProvider) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db").addMigrations(migration, continuityMigration, openingMigration).build().library(),
+    constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db").addMigrations(migration, continuityMigration, openingMigration, memoryMigration).build().library(),
         GeminiProvider(ApiKeyStore(app)::read))
 
     private val engine = NarrativeEngine(provider)
+    private val extractor = MemoryExtractor(provider)
+    private val extraction = Mutex()
     private fun modelFor(task: String): String {
         val preference = if (task == MEMORY) preferences.getString("memory", null)
             else preferences.getString("directModel", null) ?: preferences.getString("model", null)
@@ -55,7 +57,11 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
     }
 
     fun save(item: Entry, snapshot: Boolean = false) = viewModelScope.launch {
-        writes.withLock { db.save(item, snapshot) }
+        val saved = writes.withLock { db.save(item, snapshot) }
+        if (saved.kind == CHAPTER && saved.status == OFFICIAL && saved.usage.isBlank()) {
+            val book = db.book(saved.book) ?: return@launch
+            scheduleMemory(book, CHAPTER, saved.id)
+        }
     }
 
     @Volatile private var activeId: String? = null
@@ -80,6 +86,33 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
     fun cancel() {
         activeId = null
         generation?.cancel()
+    }
+
+    private fun scheduleMemory(book: Book, task: String, answerId: Long) {
+        if (task !in listOf(CHAT, OPENING, "Escrever", CHAPTER)) return
+        viewModelScope.launch(Dispatchers.IO) {
+            extraction.withLock {
+                try {
+                    val pending = if (task == CHAPTER) listOfNotNull(db.get(book.id, answerId))
+                        else db.pendingTurns(book.id)
+                    val answer = pending.firstOrNull() ?: return@withLock
+                    if (answer.id != answerId || answer.usage.isNotBlank() ||
+                        (task == CHAPTER && answer.status != OFFICIAL)) return@withLock
+                    val sources = pending.takeWhile { it.audience == answer.audience }.reversed()
+                    if (sources.size < 3 && answer.text.length < 600 && task !in listOf("Escrever", CHAPTER)) return@withLock
+                    val base = db.state(book.id) ?: return@withLock
+                    val cast = db.entities(book.id).filter { it.isCurrent() &&
+                        (book.mode != IMMERSIVE || it.kind == PLAYER || it.audience in listOf(PUBLIC, answer.audience)) }
+                    val batch = extractor.extract(book, sources, cast, modelFor(MEMORY))
+                    ensureActive()
+                    db.consolidate(base, sources, batch)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // Uma extração inválida ou indisponível não altera a história nem a resposta.
+                }
+            }
+        }
     }
 
     fun ask(book: Book, prompt: String, mode: String, words: Int, source: String = "",
@@ -165,7 +198,8 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
                         val item = response
                         if (item != null) writes.withLock {
                             val finalStatus = if (activeId != id) "Cancelada" else status
-                            db.finish(base!!, item.copy(text = text.toString(), status = finalStatus), patch) { activeId == id && finalStatus == SUGGESTION }
+                            val accepted = db.finish(base!!, item.copy(text = text.toString(), status = finalStatus), patch) { activeId == id && finalStatus == SUGGESTION }
+                            if (accepted) scheduleMemory(book, mode, item.id)
                         }
                     } finally {
                         timings[book.id] = GenerationTiming(contextSize, prepared, first,

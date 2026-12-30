@@ -99,6 +99,7 @@ class GeminiProvider(
         val parts = JSONArray().put(JSONObject().put("text", request.prompt))
         val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", parts)))
             .put("generationConfig", JSONObject().put("maxOutputTokens", request.maxTokens))
+        if (request.json) body.getJSONObject("generationConfig").put("responseMimeType", "application/json")
         if (request.instructions.isNotBlank()) {
             body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", request.instructions))))
         }

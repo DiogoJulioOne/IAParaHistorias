@@ -14,12 +14,18 @@ class NarrativeEngineTest {
     private val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application
 
     private class TestProvider : AIProvider {
-        val requests = mutableListOf<GenerationRequest>()
+        val requests = java.util.concurrent.CopyOnWriteArrayList<GenerationRequest>()
+        var memoryReply: String? = null
         var hold: CompletableDeferred<Unit>? = null
         var fail: Failure? = null
         override suspend fun validate(key: String) = ModelResult.Available(listOf(GEMINI))
         override fun generate(request: GenerationRequest) = flow {
             requests.add(request)
+            if (request.json) {
+                emit(GenerationEvent.Fragment(requireNotNull(memoryReply)))
+                emit(GenerationEvent.Complete)
+                return@flow
+            }
             emit(GenerationEvent.Fragment("Primeiro trecho"))
             hold?.await()
             val error = fail
@@ -198,6 +204,24 @@ class NarrativeEngineTest {
         assertTrue(request.prompt.contains("Plano futuro"))
         assertFalse(request.prompt.contains("Infiltrado"))
         assertTrue(request.instructions.contains("Nunca decida ações"))
+    }
+
+    @Test fun oneExtractionForThreeTurns() = exercise { studio, provider ->
+        provider.memoryReply = """{"records":[],"scene":{"location":"Ponte","event":"Sino"}}"""
+        val saved = create(studio, NARRATOR)
+        studio.running.first { !it }
+        repeat(2) {
+            withContext(Dispatchers.Main) { studio.continueStory(saved) }
+            studio.running.first { !it }
+        }
+        while (studio.db.state(saved.id)?.location != "Ponte") delay(20)
+        assertEquals(3, provider.requests.count { !it.json })
+        assertEquals(1, provider.requests.count { it.json })
+        assertTrue(studio.db.pendingTurns(saved.id).isEmpty())
+        withContext(Dispatchers.Main) { studio.continueStory(saved) }
+        studio.running.first { !it }
+        assertTrue(provider.requests.last().prompt.contains("Ponte"))
+        assertEquals(5, provider.requests.size)
     }
 
     @Test fun contextIsScopedAndBounded() = exercise { studio, _ ->

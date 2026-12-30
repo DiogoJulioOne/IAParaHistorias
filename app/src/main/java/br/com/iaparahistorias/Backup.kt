@@ -32,12 +32,15 @@ class Backup(private val context: Context, private val db: Library) {
                     .put("category", item.category).put("number", item.number).put("parent", item.parent)
                     .put("time", item.time).put("usage", item.usage).put("original", item.original)
                     .put("audience", item.audience).put("origin", item.origin).put("source", item.sourceId)
+                    .put("revision", item.revision).put("sourceRevision", item.sourceRevision)
+                    .put("supersedesId", item.supersedesId).put("metadata", item.metadata)
                     .put("image", if (item.kind == CHAT) item.image else image(item.image)))
             }
             stories.put(JSONObject().put("title", book.title).put("genre", book.genre)
                 .put("opening", book.opening).put("summary", book.summary).put("style", book.style).put("mode", book.mode)
                 .put("created", book.created).put("updated", book.updated)
-                .put("cover", image(book.cover)).put("entries", entries))
+                .put("cover", image(book.cover)).put("entries", entries)
+                .put("scene", db.state(book.id)?.exportState()))
         }
         val root = JSONObject().put("version", 2).put("stories", stories)
         requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(root.toString()) }
@@ -50,6 +53,7 @@ class Backup(private val context: Context, private val db: Library) {
         require(root.getInt("version") == 2) { "Formato incompatível" }
         val stories = root.getJSONArray("stories")
         val restored = mutableListOf<Pair<Book, List<Entry>>>()
+        val scenes = mutableListOf<String>()
         for (i in 0 until stories.length()) {
             val obj = stories.getJSONObject(i)
             val book = Book(title = obj.getString("title"), genre = obj.getString("genre"),
@@ -70,10 +74,13 @@ class Backup(private val context: Context, private val db: Library) {
                     parent = item.getLong("parent"), time = item.getLong("time"), usage = item.getString("usage"),
                     original = item.getString("original"), audience = item.getString("audience"),
                     origin = item.getString("origin"), sourceId = item.getLong("source"),
+                    revision = item.optLong("revision"), sourceRevision = item.optLong("sourceRevision"),
+                    supersedesId = item.optLong("supersedesId"), metadata = item.optString("metadata"),
                     image = if (kind == CHAT) item.getString("image") else restoreImage(item.getString("image")))
             }
             restored.add(book to entries)
+            scenes.add(obj.optJSONObject("scene")?.toString().orEmpty())
         }
-        db.importBooks(restored)
+        db.importBooks(restored, scenes)
     }
 }

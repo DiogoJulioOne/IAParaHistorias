@@ -17,12 +17,12 @@ const val DRAFT = "Rascunho"
 const val SUGGESTION = "Sugestão da IA"
 const val DISCARDED = "Descartada"
 
-val categories = listOf("Personagens", "Características físicas", "Personalidades", "Apelidos",
+val categories = listOf("Poderes", "Limitações", "Mortes", "Missões", "Objetivos", "Conflitos", "Investigações", "Ameaças", "Personagens", "Características físicas", "Personalidades", "Apelidos",
     "Relacionamentos", "Lugares", "Cronologia", "Acontecimentos importantes", "Segredos",
     "Regras do universo", "Decisões do autor", "Ideias para capítulos futuros", "Arcos narrativos",
     "Preferências de escrita", "Capítulos anteriores")
-val states = listOf("Em discussão", SUGGESTION, "Aprovada", "Já ocorreu", DISCARDED, "Corrigida")
-val profile = listOf("Apelidos", "Idade", "Aparência", "Personalidade", "História pessoal",
+val states = listOf("Em discussão", SUGGESTION, DRAFT, OFFICIAL, "Aprovada", "Já ocorreu", DISCARDED, "Corrigida")
+val profile = listOf("Apelidos", "Títulos", "Identidades alternativas", "Poderes", "Limitações", "Idade", "Aparência", "Personalidade", "História pessoal",
     "Habilidades", "Objetivos", "Medos", "Relacionamentos", "Situação atual", "Informações adicionais")
 
 @Entity
@@ -36,7 +36,7 @@ data class Book(
 )
 
 @Entity(foreignKeys = [ForeignKey(entity = Book::class, parentColumns = ["id"],
-    childColumns = ["book"], onDelete = ForeignKey.CASCADE)], indices = [Index("book")])
+    childColumns = ["book"], onDelete = ForeignKey.CASCADE)], indices = [Index("book"), Index("book", "sourceId")])
 data class Entry(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val book: Long, val kind: String, val title: String = "", val text: String = "",
@@ -46,7 +46,11 @@ data class Entry(
     @ColumnInfo(defaultValue = "Público") val audience: String = PUBLIC,
     @ColumnInfo(defaultValue = "Autor") val origin: String = AUTHOR,
     @ColumnInfo(defaultValue = "0") val sourceId: Long = 0,
-    @ColumnInfo(defaultValue = "") val summary: String = ""
+    @ColumnInfo(defaultValue = "") val summary: String = "",
+    @ColumnInfo(defaultValue = "0") val revision: Long = 0,
+    @ColumnInfo(defaultValue = "0") val sourceRevision: Long = 0,
+    @ColumnInfo(defaultValue = "0") val supersedesId: Long = 0,
+    @ColumnInfo(defaultValue = "''") val metadata: String = ""
 )
 
 @Entity(foreignKeys = [ForeignKey(entity = Entry::class, parentColumns = ["id"],
@@ -59,7 +63,8 @@ data class Passage(@PrimaryKey(autoGenerate = true) val rowid: Long = 0,
 data class SearchText(val body: String)
 
 data class Hit(val kind: String, val title: String, val status: String, val category: String,
-               val number: Int, val body: String, val owner: Long, val audience: String, val origin: String)
+               val number: Int, val body: String, val owner: Long, val audience: String, val origin: String,
+               val metadata: String = "")
 
 @Dao
 abstract class Library {
@@ -137,20 +142,30 @@ abstract class Library {
         val item = get(book, id) ?: return
         val current = state(book) ?: return
         if (item.kind !in listOf(CHAPTER, SCENE) || current.activeChapterId == id) return
-        updateState(current.copy(activeChapterId = id, sceneIndex = if (item.kind == SCENE) item.number else 0,
+        updateState(current.reset().copy(activeChapterId = id, sceneIndex = if (item.kind == SCENE) item.number else 0,
             workingRev = current.workingRev + 1, updatedAt = System.currentTimeMillis()))
     }
 
     private suspend fun revise(before: Entry?, after: Entry?) {
         val item = after ?: before ?: return
-        if (item.kind in listOf(CHAT, VERSION) || before == after) return
+        if (item.kind == VERSION || before == after) return
+        if (item.kind == CHAT) {
+            val current = state(item.book) ?: return
+            if (current.sourceId == item.id && (after == null || after.status != SUGGESTION))
+                updateState(current.reset().copy(workingRev = current.workingRev + 1))
+            return
+        }
         val current = state(item.book)!!
         val narrative = item.kind == CHAPTER || item.kind == SCENE
         val canonical = after?.status in facts || (before?.status in facts && (!narrative || after == null))
         val working = narrative || !canonical
         val active = if (narrative && after != null && after.status != DISCARDED) after.id
             else if (current.activeChapterId == item.id) fallback(item.book)?.id else current.activeChapterId
-        updateState(current.copy(activeChapterId = active,
+        val base = if (active != current.activeChapterId || current.sourceId == item.id ||
+            (narrative && before?.text != after?.text)) current.reset() else current
+        val revised = if (after?.category == SCENE_NOTE && after.status in facts)
+            base.withDetails(org.json.JSONObject(after.text), after) else base
+        updateState(revised.copy(activeChapterId = active,
             sceneIndex = if (active == current.activeChapterId && !narrative) current.sceneIndex
                 else if (after?.kind == SCENE) after.number else 0,
             canonRev = current.canonRev + if (canonical) 1 else 0,
@@ -168,26 +183,116 @@ abstract class Library {
     protected abstract suspend fun erase(book: Long, id: Long)
 
     @Transaction
-    open suspend fun importBooks(stories: List<Pair<Book, List<Entry>>>) {
-        for ((book, records) in stories) {
+    open suspend fun importBooks(stories: List<Pair<Book, List<Entry>>>, scenes: List<String> = emptyList()) {
+        for ((index, pair) in stories.withIndex()) {
+            val (book, records) = pair
             val id = saveBook(book)
             val mapping = mutableMapOf<Long, Long>()
             for (entry in records) {
                 require(entry.id > 0 && entry.id !in mapping)
-                val saved = save(entry.copy(id = 0, book = id, parent = 0, sourceId = 0))
+                val saved = save(entry.copy(id = 0, book = id, parent = 0, sourceId = 0, metadata = "", supersedesId = 0))
                 mapping[entry.id] = saved.id
             }
-            for (entry in records.filter { it.parent != 0L || it.sourceId != 0L }) {
+            for (entry in records.filter { it.parent != 0L || it.sourceId != 0L || it.metadata.isNotBlank() || it.supersedesId != 0L }) {
                 val saved = get(id, mapping.getValue(entry.id))!!
-                put(saved.copy(parent = mapping[entry.parent] ?: 0, sourceId = mapping[entry.sourceId] ?: 0))
+                put(saved.copy(metadata = entry.metadata, parent = entry.parent, sourceId = entry.sourceId,
+                    supersedesId = entry.supersedesId).remapReferences(mapping))
             }
+            scenes.getOrNull(index)?.takeIf { it.isNotBlank() }?.let { putState(restoreState(id, it, mapping)) }
             touch(id, book.updated)
+        }
+    }
+
+    @Query("SELECT * FROM Entry WHERE book=:book AND sourceId=:id AND kind!='Versão'")
+    protected abstract suspend fun dependents(book: Long, id: Long): List<Entry>
+
+    @Query("SELECT * FROM Entry WHERE book=:book AND kind IN ('Personagens','Meu personagem','Locais','Organizações')")
+    abstract suspend fun entities(book: Long): List<Entry>
+
+    @Query("""SELECT * FROM Entry WHERE book=:book AND kind='Conversa' AND status='Sugestão da IA'
+        AND usage='' AND category IN ('Abertura','Conversa','Continuar','Escrever')
+        ORDER BY id DESC LIMIT 3""")
+    abstract suspend fun pendingTurns(book: Long): List<Entry>
+
+    @Query("""SELECT * FROM Entry WHERE book=:book AND kind=:kind AND status NOT IN ('Descartada','Revisar origem')
+        AND (title=:title COLLATE NOCASE OR metadata!='')""")
+    abstract suspend fun comparable(book: Long, kind: String, title: String): List<Entry>
+
+    @Query("""SELECT * FROM Entry WHERE book=:book AND kind='Conversa'
+        AND title='Você' AND id<:id ORDER BY id DESC LIMIT 1""")
+    protected abstract suspend fun previousTurn(book: Long, id: Long): Entry?
+
+    @Transaction
+    internal open suspend fun consolidate(base: SceneState, sources: List<Entry>, batch: MemoryBatch): Boolean {
+        val story = book(base.storyId) ?: return false
+        if (state(story.id) != base || sources.isEmpty() || sources.any {
+            it.book != story.id || it.usage.isNotBlank() || get(story.id, it.id) != it ||
+                !(it.kind == CHAT && it.status == SUGGESTION || it.kind == CHAPTER && it.status == OFFICIAL)
+        }) return false
+        val newest = sources.last()
+        if (sources.any { it.audience != newest.audience }) return false
+        val identities = Identities(entities(story.id))
+        for (proposal in batch.records) {
+            require(proposal.book == story.id && proposal.status == SUGGESTION)
+            val source = sources.single { it.id == proposal.sourceId }
+            require(source.revision == proposal.sourceRevision)
+            val existing = comparable(story.id, proposal.kind, proposal.title)
+            if (existing.any { it.title == proposal.title && it.text == proposal.text &&
+                it.category == proposal.category && it.audience == proposal.audience && it.subject() == proposal.subject()
+            }) continue
+            if (proposal.isEntity() && identities.matching(proposal).isNotEmpty()) continue
+            val candidate = proposal.copy(status = "Aprovada")
+            val conflict = existing.any { candidate.incompatible(it) }
+            val evidence = proposal.details().optString("evidence")
+            val needsReview = story.mode == AUTHOR || conflict || proposal.future() ||
+                proposal.kind in listOf(CHARACTER, ORGANIZATION, KNOWLEDGE, LINKS) ||
+                proposal.details().has("change") || proposal.category in listOf("Resolvida", "Correção") ||
+                evidence != proposal.text || story.mode == IMMERSIVE
+            save(if (needsReview) proposal else candidate)
+        }
+        if (batch.scene != null) {
+            val current = requireNotNull(state(story.id))
+            if (story.mode == AUTHOR) {
+                save(Entry(book = story.id, kind = MEMORY, title = SCENE_NOTE, category = SCENE_NOTE,
+                    status = SUGGESTION, text = batch.scene.toString(), sourceId = newest.id,
+                    audience = newest.audience, origin = newest.title))
+            } else {
+                val previous = if (current.audience == newest.audience || current.audience.isBlank()) current else current.reset()
+                val details = batch.scene
+                if (story.mode == IMMERSIVE) {
+                    // A fonte das ações do jogador é sempre o turno que ele escreveu.
+                    details.remove("actions")
+                    details.remove("dialogue")
+                    val user = if (newest.category == OPENING) null else previousTurn(story.id, newest.id)
+                    if (user != null && user.audience == newest.audience && ContinuityManager.intent(CHAT, user.text) == IntentKind.NORMAL)
+                        details.put("actions", user.text.takeLast(600))
+                }
+                putState(previous.withDetails(details, newest).copy(workingRev = current.workingRev + 1,
+                    updatedAt = System.currentTimeMillis()))
+            }
+        }
+        for (source in sources) put(source.copy(usage = "Memória processada"))
+        return true
+    }
+
+    @Query("""SELECT v.text FROM Entry e JOIN Entry v ON e.id=v.parent AND v.book=e.book
+        WHERE e.book=:book AND e.status='Corrigida' AND v.kind='Versão' AND v.text!='' AND v.text!=e.text""")
+    protected abstract suspend fun replacements(book: Long): List<String>
+
+    private suspend fun reviewDependents(previous: Entry, after: Entry?) {
+        for (item in dependents(previous.book, previous.id)) {
+            if (item.status in listOf(REVIEW, DISCARDED)) continue
+            val quote = item.details().optString("evidence")
+            val confirmed = after != null && after.status in facts && quote.isNotBlank() && quote in after.text
+            if (confirmed) put(item.copy(sourceRevision = after!!.revision))
+            else save(item.copy(status = REVIEW, sourceId = if (after == null) 0L else item.sourceId), true)
         }
     }
 
     @Transaction
     open suspend fun remove(entry: Entry) {
         val before = get(entry.book, entry.id) ?: return
+        reviewDependents(before, null)
         erase(entry.book, entry.id)
         revise(before, null)
         touch(entry.book, System.currentTimeMillis())
@@ -198,17 +303,36 @@ abstract class Library {
         val previous = get(entry.book, entry.id)
         require(entry.id == 0L || previous != null) { "Registro ausente nesta história" }
         if (previous != null && previous == entry.copy(summary = previous.summary)) return previous
-        if ((checkpoint || previous?.status == OFFICIAL && entry.status == DRAFT) && previous != null) {
-            put(previous.copy(id = 0, kind = VERSION, parent = previous.id, time = System.currentTimeMillis()))
+        val source = if (entry.sourceId != 0L) get(entry.book, entry.sourceId) else null
+        require(entry.sourceId == 0L || source != null || entry.status == REVIEW)
+        require(entry.sourceId == 0L || entry.id != entry.sourceId)
+        require(entry.sourceId == 0L || source?.sourceId != entry.id || entry.id == 0L)
+        val meta = entry.details()
+        if (entry.category == SCENE_NOTE && entry.status in facts) require(org.json.JSONObject(entry.text).length() > 0)
+        for (field in listOf("subject", "target", "depends")) {
+            val ref = meta.optLong(field)
+            require(ref == 0L || get(entry.book, ref) != null) { "Referência de outra história" }
         }
+        val snapshot = previous != null && (checkpoint || entry.status == "Corrigida" ||
+            (entry.kind != CHAT && entry.kind != VERSION && previous.status in facts))
+        val version = if (previous != null && snapshot)
+            put(previous.copy(id = 0, kind = VERSION, parent = previous.id, time = System.currentTimeMillis()))
+        else 0L
+        val changed = entry.copy(usage = if (entry.kind == CHAPTER && previous?.text != entry.text) "" else entry.usage,
+            revision = if (previous == null || entry.kind == CHAT) entry.revision else previous.revision + 1,
+            sourceRevision = source?.revision ?: entry.sourceRevision,
+            supersedesId = if (entry.status == "Corrigida" && version != 0L) version else entry.supersedesId)
         val record = if (entry.kind in listOf(CHAPTER, SCENE, ARCS))
-            entry.copy(summary = Recall.summary(entry.text)) else entry
+            changed.copy(summary = Recall.summary(entry.text)) else changed
         val inserted = put(record)
         val saved = if (entry.id == 0L) record.copy(id = inserted) else record
         if (entry.kind != VERSION && (entry.kind != CHAT || entry.status != "Gerando")) {
             clear(saved.id)
             val parts = (entry.title + "\n" + entry.text).windowed(1100, 940, partialWindows = true)
             index(parts.map { Passage(owner = saved.id, body = it) })
+        }
+        if (previous != null && (previous.text != saved.text || previous.status != saved.status)) {
+            reviewDependents(previous, saved)
         }
         revise(previous, saved)
         touch(entry.book, System.currentTimeMillis())
@@ -225,22 +349,24 @@ abstract class Library {
         AND (title='Você' OR status='Sugestão da IA') ORDER BY id DESC LIMIT 12""")
     protected abstract suspend fun dialogue(book: Long): List<Entry>
 
-    @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin
-        FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND status!='Descartada'
+    @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin,metadata
+        FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND status NOT IN ('Descartada','Revisar origem')
         AND (kind!='Capítulos' OR status='Oficial') AND kind NOT IN ('Versão','Conversa')
-        AND (:viewer='' OR (category!='Desconhece' AND ((:opening AND kind='Personagens' AND audience='Público') OR (audience=:viewer AND (kind!='Personagens' OR :viewer!='Público')) OR
-        (audience='Público' AND kind NOT IN ('Personagens','Meu personagem','Diário','Pertences','Conversa')))))
+        AND (kind!='Capítulos' OR owner IN (:owners) OR owner IN
+            (SELECT id FROM Entry WHERE book=:book AND kind='Capítulos' AND status='Oficial' ORDER BY id DESC LIMIT 20))
+        AND category!='Desconhece' AND (:viewer='' OR audience IN (:viewer,'Público') OR kind='Personagens' OR metadata!='')
         ORDER BY Entry.id DESC,Passage.rowid DESC""")
-    protected abstract suspend fun passages(book: Long, viewer: String, opening: Boolean): List<Hit>
+    protected abstract suspend fun passages(book: Long, viewer: String, owners: List<Long>): List<Hit>
 
-    @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin
+    @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin,metadata
         FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND kind='Meu personagem'
         AND status!='Descartada' AND category!='Desconhece' AND audience='Jogador'
         ORDER BY Entry.id DESC,Passage.rowid DESC""")
     protected abstract suspend fun playerPassages(book: Long): List<Hit>
 
     @Query("""SELECT DISTINCT owner FROM SearchText JOIN Passage ON Passage.rowid=SearchText.rowid
-        JOIN Entry ON Entry.id=owner WHERE book=:book AND SearchText MATCH :terms""")
+        JOIN Entry ON Entry.id=owner WHERE book=:book AND status NOT IN ('Descartada','Revisar origem')
+        AND kind NOT IN ('Versão','Conversa') AND SearchText MATCH :terms""")
     protected abstract suspend fun lexical(book: Long, terms: String): List<Long>
 
     @Transaction
@@ -250,22 +376,49 @@ abstract class Library {
         val active = state.activeChapterId?.let { get(id, it) }?.takeIf {
             it.kind in listOf(CHAPTER, SCENE) && it.visibleTo(viewer) && it.status != DISCARDED && it.text.isNotBlank()
         } ?: fallback(id)?.takeIf { it.visibleTo(viewer) }
-        val terms = Recall.terms(prompt).take(32)
+        val identities = Identities(entities(id))
+        val person = identities.resolve(viewer)
+        val perspective = person?.title ?: viewer
+        val scene = if (viewer.isBlank() || state.audience in listOf("", PUBLIC, perspective)) state else state.reset()
+        val query = "$prompt ${identities.aliases(prompt)} ${scene.location} ${scene.immediateGoal} ${scene.lastEvent}"
+        val terms = Recall.searchTerms(query).take(32)
         val owners = if (terms.isEmpty()) emptySet() else lexical(book.id,
             terms.joinToString(" OR ") { "\"$it\"" }).toSet()
-        val hits = passages(book.id, viewer, opening).filter { it.owner != active?.id }
+        val hits = passages(book.id, perspective, owners.toList()).filter { hit ->
+            if (hit.owner == active?.id) return@filter false
+            val meta = if (hit.metadata.isBlank()) null else org.json.JSONObject(hit.metadata)
+            val subject = meta?.optLong("subject") ?: 0L
+            when {
+                hit.kind == KNOWLEDGE && subject != 0L -> viewer.isBlank() || person?.id == subject ||
+                    (viewer == PLAYER_ONLY && identities.byId(subject)?.kind == PLAYER)
+                hit.kind == KNOWLEDGE -> viewer.isBlank() || (hit.audience == perspective && perspective != PUBLIC)
+                hit.category == "Segredos" && hit.audience == PUBLIC -> viewer.isBlank()
+                hit.kind == CHARACTER -> viewer.isBlank() || hit.owner == person?.id ||
+                    (hit.audience == PUBLIC && (opening || hit.status in facts))
+                viewer.isBlank() -> true
+                hit.kind in listOf(PLAYER, DIARY, ITEMS) -> false
+                hit.audience == PUBLIC -> true
+                else -> hit.audience == perspective
+            }
+        }
         val player = if (book.mode == IMMERSIVE) playerPassages(id) else emptyList()
 
-        val ranked = Recall.rank(prompt, hits)
+        val ranked = Recall.rank(query, hits)
         val recent = hits.filter { it.status in facts }
             .distinctBy { it.owner }.take(20)
         val important = hits.filter { it.status == "Corrigida" || it.kind == RULES ||
             it.kind == KNOWLEDGE || it.kind == CHARACTER }.distinctBy { it.owner }
-        val selected = ranked.sortedByDescending { it.owner in owners && it.status in facts }
-        val foundations = hits.filter { it.kind in listOf(WORLD, RULES, PLAN, ARCS, LINKS, CHARACTER) }
-        val memory = (player + foundations + selected + important + recent).distinct().take(96)
-        val history = dialogue(book.id).filter { it.visibleTo(viewer) || it.category == OPENING }.reversed()
-        return Candidates(book, state, active, memory, history)
+        val selected = (hits.filter { it.owner in owners } + ranked).distinct().sortedByDescending { it.status in facts }
+        val foundations = hits.filter { it.kind in listOf(WORLD, RULES, ORGANIZATION, LOCATIONS, CHARACTER) ||
+            it.status == "Corrigida" }.distinctBy { it.owner }
+        val corrected = foundations.filter { it.status == "Corrigida" }
+        val keyFacts = foundations.filter { it.status in facts && it.kind in listOf(WORLD, RULES) }
+        val ongoing = hits.filter { it.kind in listOf(PLAN, ARCS, LINKS, PENDING) }
+        val memory = (player + corrected + keyFacts + selected + foundations + important + ongoing + recent).distinct().take(96)
+        val history = dialogue(book.id).filter { it.visibleTo(perspective) ||
+            (it.category == OPENING && it.audience == PUBLIC) }.reversed()
+        val obsolete = replacements(id).filter { it.length >= 3 && !it.startsWith("{") }.distinct()
+        return Candidates(book, scene, active, memory, history, obsolete)
     }
 
     @Transaction
@@ -323,7 +476,7 @@ val openingMigration = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Book::class, Entry::class, Passage::class, SearchText::class, SceneState::class], version = 4)
+@Database(entities = [Book::class, Entry::class, Passage::class, SearchText::class, SceneState::class], version = 5)
 abstract class Stories : RoomDatabase() {
     abstract fun library(): Library
 }
