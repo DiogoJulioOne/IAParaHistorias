@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         restore = state?.getLong("book")?.takeIf { it > 0 }
         setContentView(R.layout.main)
+        if (state == null && updates.configured) lifecycleScope.launch {
+            val result = updates.state.first { !it.busy }
+            result.release?.let { notice("Versão ${it.name} disponível em Configurações → Atualizações.") }
+        }
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { view, insets ->
             val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             view.updatePadding(top = area.top, bottom = area.bottom)
@@ -286,6 +290,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (current.mode == IMMERSIVE) {
+
             form.fields.button("Preferências da aventura") { form.dialog.dismiss(); editBook(current) }
             form.fields.button("Perspectiva da cena") {
                 lifecycleScope.launch {
@@ -571,6 +576,7 @@ class MainActivity : ComponentActivity() {
         if (old == null) {
             form.note("Autor\nA inteligência artificial atua como sua coautora, ajudando a desenvolver capítulos, personagens, diálogos e ideias. Você mantém o controle criativo da história.")
             form.note("Narrador\nA inteligência artificial conduz a narrativa, desenvolve acontecimentos e interpreta os personagens. Você pode orientar os rumos da história enquanto a narrativa avança.")
+
             form.note("Imersivo\nVocê assume o papel de um personagem dentro da história. A inteligência artificial interpreta o universo, os demais personagens e as consequências das suas decisões.")
             val row = LinearLayout(this)
             fields.addView(row)
@@ -811,6 +817,7 @@ class MainActivity : ComponentActivity() {
             val value = key.text.toString().trim()
             if (value.isEmpty()) { message.text = "Insira sua chave Gemini."; return@setOnClickListener }
             perform {
+
                 message.text = "Consultando os modelos disponíveis…"
                 when (val validation = provider.validate(value)) {
                     is ModelResult.Error -> message.text = failureMessage(validation.reason)
@@ -872,6 +879,91 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val updates by viewModels<UpdateManager>()
+    private val permission = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if (packageManager.canRequestPackageInstalls()) updates.install()
+        else notice("Autorize a instalação pelo IAParaHistorias para continuar.")
+    }
+
+    private fun updateOptions() {
+        val form = Form("Atualizações")
+        form.dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        form.note("Versão instalada ${updates.version}")
+        val token = form.field("Token do GitHub", "").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+            setSingleLine(true)
+        }
+        form.note("Use um token de acesso refinado para DiogoJulioOne/IAParaHistorias com Contents em modo somente leitura. O acesso fica protegido pelo Android Keystore.")
+        form.fields.button("Criar token no GitHub") {
+            try {
+                startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/settings/personal-access-tokens/new")))
+            } catch (_: android.content.ActivityNotFoundException) {
+                notice("Abra o GitHub no navegador para criar o token.")
+            }
+        }
+        val status = TextView(this).apply {
+            setTextColor(getColor(R.color.ink))
+            textSize = 17f
+            setPadding(0, dp(12), 0, dp(12))
+        }
+        form.fields.addView(status)
+        val check = form.fields.button("Verificar atualizações") {
+            val value = token.text.toString().trim()
+            if (value.isNotEmpty()) {
+                if (!value.startsWith("github_pat_") || value.any { it <= ' ' || it >= '\u007f' }) {
+                    token.error = "Informe um token de acesso refinado do GitHub."
+                    return@button
+                }
+                updates.check(value)
+                token.text.clear()
+            } else if (updates.configured) updates.check()
+            else token.error = "Informe o token para consultar as versões privadas."
+        }
+        val remove = form.tools.button("Remover acesso") { updates.removeToken() }
+        val collection = lifecycleScope.launch {
+            updates.state.collect { state ->
+                status.text = buildString {
+                    append(state.message)
+                    state.release?.let {
+                        append("\n\nVersão disponível ${it.name}\n\nNovidades\n${it.notes}")
+                    }
+                }
+                check.isEnabled = !state.busy
+                token.isEnabled = !state.busy
+                remove.isEnabled = !state.busy
+                remove.isVisible = updates.configured
+                form.save.isEnabled = !state.busy
+                form.save.text = when {
+                    state.ready -> "Instalar atualização"
+                    state.release != null -> "Baixar atualização"
+                    else -> "Voltar"
+                }
+            }
+        }
+        form.onClose = { collection.cancel(); token.text.clear() }
+        form.save.setOnClickListener {
+            val state = updates.state.value
+            when {
+                state.release == null -> form.dialog.dismiss()
+                !state.ready -> updates.download()
+                packageManager.canRequestPackageInstalls() -> updates.install()
+                else -> {
+                    try {
+                        permission.launch(android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            android.net.Uri.parse("package:$packageName")
+                        ))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        notice("Permita a instalação de apps desconhecidos nas configurações do Android.")
+                    }
+                }
+            }
+        }
+    }
+
     private fun settings() {
         val form = Form("Configurações")
         val prefs = vm.preferences
@@ -886,8 +978,9 @@ class MainActivity : ComponentActivity() {
                 recreate()
             }.show()
         }
+        form.fields.button("Atualizações") { updateOptions() }
         form.fields.button("Dados e armazenamento") { backupOptions() }
-        form.fields.button("Sobre") { read("IAParaHistorias", "Versão 2.6 · Biblioteca local e coautoria com IA") }
+        form.fields.button("Sobre") { read("IAParaHistorias", "Versão ${updates.version} · Biblioteca local e coautoria com IA") }
         val preference = form.field("Preferências de escrita", prefs.getString("writing", "").orEmpty(), 2)
         val reading = form.field("Tamanho do texto (14 a 30)", prefs.getInt("font", 19).toString())
         reading.inputType = InputType.TYPE_CLASS_NUMBER
@@ -970,6 +1063,7 @@ class MainActivity : ComponentActivity() {
         val photo = if (character) form.photo("Imagem", old.image) else null
         val data = if (character && old.text.isNotEmpty()) JSONObject(old.text) else JSONObject()
         val attributes = if (character) profile.associateWith { form.field(it, data.optString(it), 2) } else emptyMap()
+
         val body = if (!character) form.field("Conteúdo", old.text, 6) else null
         if (old.id != 0L) {
             form.delete { lifecycleScope.launch { vm.db.remove(old) } }

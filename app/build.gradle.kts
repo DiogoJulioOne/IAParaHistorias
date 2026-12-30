@@ -7,11 +7,12 @@ android {
     compileSdk = 37
     sourceSets.getByName("androidTest").assets.srcDir("schemas")
     defaultConfig {
+        applicationId = "br.com.iaparahistorias"
         minSdk = 26
         targetSdk = 37
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 8
-        versionName = "2.6"
+        versionCode = providers.gradleProperty("releaseCode").orNull?.toInt() ?: 9
+        versionName = providers.gradleProperty("releaseName").getOrElse("2.7")
     }
 }
 dependencies {
