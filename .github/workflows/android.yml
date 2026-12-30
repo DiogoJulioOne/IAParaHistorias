@@ -42,6 +42,10 @@ jobs:
           distribution: temurin
           java-version: '25'
       - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - name: Liberar espaço no runner descartável
+        run: |
+          sudo rm -rf -- /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost
+          df -h "$HOME"
       - name: Preparar SDK e versão
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,8 +90,7 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
-          disk-size: 2048M
-          emulator-boot-timeout: 240
+          emulator-boot-timeout: 300
           script: bash gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Assinar e verificar o APK
         env:
