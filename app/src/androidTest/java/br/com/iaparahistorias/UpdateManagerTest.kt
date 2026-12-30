@@ -73,4 +73,44 @@ class UpdateManagerTest {
         assertTrue(manager.state.value.message.contains("Substitua"))
         assertTrue(manager.configured)
     }
+
+    @Test fun dismissedOfferDoesNotRepeatUnlessForced() = exercise(200) { manager, calls ->
+        assertTrue(manager.state.value.offer)
+        withContext(Dispatchers.Main) {
+            manager.dismissOffer(recordDismissal = true)
+            manager.check(automatic = true)
+        }
+        manager.state.first { !it.busy }
+        assertEquals(2, calls())
+        assertFalse(manager.state.value.offer)
+        withContext(Dispatchers.Main) {
+            manager.check(automatic = true, forceOffer = true)
+        }
+        manager.state.first { !it.busy }
+        assertEquals(3, calls())
+        assertTrue(manager.state.value.offer)
+    }
+
+    @Test fun corruptedCredentialReportsAuthError() = runBlocking {
+        val alias = UUID.randomUUID().toString()
+        val store = ApiKeyStore(app, alias)
+        store.save("teste")
+        val file = java.io.File(app.noBackupFilesDir, "$alias.bin")
+        val bytes = file.readBytes()
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        file.writeBytes(bytes)
+        val client = OkHttpClient.Builder().build()
+        val manager = withContext(Dispatchers.Main) { UpdateManager(app, GitHubUpdates(client), store, alias) }
+        try {
+            withTimeout(10000) {
+                val state = manager.state.first { !it.busy }
+                assertTrue(state.authError)
+                assertTrue(state.message.contains("Substitua"))
+            }
+        } finally {
+            manager.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            store.remove()
+            app.deleteSharedPreferences(alias)
+        }
+    }
 }

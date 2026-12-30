@@ -119,6 +119,30 @@ class MainActivity : ComponentActivity() {
         }
         lifecycleScope.launch { vm.running.collect { updateAction() } }
         navigate(null)
+        if (state == null && intent?.getBooleanExtra(UpdateNotifications.EXTRA_OPEN_UPDATE, false) == true) {
+            intent.removeExtra(UpdateNotifications.EXTRA_OPEN_UPDATE)
+            updates.openOfferIfAvailable()
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(UpdateNotifications.EXTRA_OPEN_UPDATE, false)) {
+            intent.removeExtra(UpdateNotifications.EXTRA_OPEN_UPDATE)
+            updates.openOfferIfAvailable()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        UpdateForeground.active = true
+        updates.checkIfDue()
+    }
+
+    override fun onStop() {
+        UpdateForeground.active = false
+        super.onStop()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -818,6 +842,19 @@ class MainActivity : ComponentActivity() {
         if (packageManager.canRequestPackageInstalls()) updates.install()
         else notice("Autorize a instalação pelo IAParaHistorias para continuar.")
     }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) UpdateNotifications.ensureChannel(this)
+    }
+
+    private fun ensureNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            UpdateNotifications.ensureChannel(this)
+        }
+    }
 
     private var updateDialog: Dialog? = null
 
@@ -829,13 +866,14 @@ class MainActivity : ComponentActivity() {
     private fun showUpdateIfNeeded(state: UpdateState) {
         if ((state.busy && state.progress == null) || !hasWindowFocus() || isFinishing || isDestroyed || updateDialog != null) return
         if (state.autoInstall) {
-            updates.dismissOffer()
+            updates.dismissOffer(recordDismissal = false)
             requestInstallation()
             return
         }
         if (!state.offer) return
+        UpdateNotifications.cancel(this)
         if (state.authError) {
-            updates.dismissOffer()
+            updates.dismissOffer(recordDismissal = false)
             AlertDialog.Builder(this).setTitle("Acesso ao GitHub")
                 .setMessage(state.message)
                 .setNegativeButton("Mais tarde", null)
@@ -848,38 +886,94 @@ class MainActivity : ComponentActivity() {
         updateDialog = dialog
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(16))
+            setPadding(dp(22), dp(22), dp(22), dp(18))
             setBackgroundResource(R.drawable.panel)
         }
-        fun label(value: String, size: Float = 17f) = TextView(this).apply {
+        fun label(value: String, size: Float = 16f, colorRes: Int = R.color.ink) = TextView(this).apply {
             text = value
             textSize = size
-            setTextColor(getColor(R.color.ink))
-            setPadding(0, dp(6), 0, dp(6))
+            setTextColor(getColor(colorRes))
+            setPadding(0, dp(4), 0, dp(4))
         }
-        panel.addView(label("Nova atualização disponível", 21f).apply {
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(10))
+        }
+        val icon = ImageView(this).apply {
+            setImageResource(R.drawable.ic_update)
+            setColorFilter(getColor(R.color.accent))
+            contentDescription = "Atualização"
+        }
+        header.addView(icon, LinearLayout.LayoutParams(dp(34), dp(34)).apply { rightMargin = dp(12) })
+        header.addView(label("Nova atualização disponível", 21f).apply {
+            setTypeface(Typeface.SERIF, Typeface.BOLD)
+            setPadding(0, 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(header)
+        panel.addView(View(this).apply { setBackgroundColor(getColor(R.color.line)) },
+            LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(12) })
+        val versions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setBackgroundResource(R.drawable.field)
+        }
+        val installedBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label("Versão instalada", 12f, R.color.muted).apply { setPadding(0, 0, 0, 0) })
+            addView(label(updates.version, 17f).apply {
+                setTypeface(Typeface.SERIF, Typeface.BOLD)
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+        val nextBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.END
+            addView(label("Nova versão", 12f, R.color.muted).apply {
+                gravity = Gravity.END
+                setPadding(0, 0, 0, 0)
+            })
+            addView(label(release.name, 17f, R.color.accent).apply {
+                setTypeface(Typeface.SERIF, Typeface.BOLD)
+                gravity = Gravity.END
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+        versions.addView(installedBox, LinearLayout.LayoutParams(0, -2, 1f))
+        versions.addView(nextBox, LinearLayout.LayoutParams(0, -2, 1f))
+        panel.addView(versions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
+        panel.addView(label("Novidades e correções", 14f, R.color.muted).apply {
             setTypeface(Typeface.SERIF, Typeface.BOLD)
         })
-        panel.addView(label("Versão instalada ${updates.version}\nNova versão disponível ${release.name}"))
-        panel.addView(ScrollView(this).apply {
-            addView(label(release.notes))
-        }, LinearLayout.LayoutParams(-1, 0, 1f))
-        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
-        panel.addView(progress, -1, dp(16))
-        val status = label("")
-        panel.addView(status)
-        val accept = panel.button("Atualizar agora") { updates.download(automatic = true) }
-        accept.setBackgroundResource(R.drawable.primary)
-        accept.setTextColor(getColor(R.color.on_action))
+        val notesScroll = ScrollView(this).apply {
+            addView(label(release.notes, 16f).apply { setLineSpacing(4f, 1.2f) })
+        }
+        panel.addView(notesScroll, LinearLayout.LayoutParams(-1, dp(160)).apply { bottomMargin = dp(10) })
+        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            isVisible = false
+        }
+        panel.addView(progress, LinearLayout.LayoutParams(-1, dp(18)).apply { bottomMargin = dp(4) })
+        val status = label("", 15f, R.color.muted).apply { isVisible = false }
+        panel.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val accept = panel.button("Atualizar agora") { updates.download(automatic = true) }.apply {
+            setBackgroundResource(R.drawable.primary)
+            setTextColor(getColor(R.color.on_action))
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+        }
         val later = panel.button("Mais tarde") {
             if (updates.state.value.progress != null) updates.cancelDownload()
             else dialog.dismiss()
         }
         dialog.setContentView(panel)
         dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            setDimAmount(0.6f)
+        }
         dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * .92).toInt(),
-            (resources.displayMetrics.heightPixels * .68).toInt())
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * .92).toInt(), -2)
         val task = lifecycleScope.launch {
             updates.state.collect { result ->
                 if (result.autoInstall) {
@@ -889,8 +983,10 @@ class MainActivity : ComponentActivity() {
                 val percent = result.progress
                 progress.isVisible = percent != null
                 progress.progress = percent ?: 0
-                status.text = if (percent != null) "Baixando… $percent%" else result.message
-                status.isVisible = true
+                val text = if (percent != null) "Baixando… $percent%" else result.message
+                status.text = text
+                status.isVisible = text.isNotBlank() && (percent != null || result.message != "Atualização disponível.")
+                status.setTextColor(getColor(if (result.authError || (percent == null && !result.busy && result.message.contains("falha", true))) R.color.accent else R.color.muted))
                 accept.isVisible = !result.busy && !result.authError
                 later.text = if (percent != null) "Cancelar download" else "Mais tarde"
             }
@@ -902,7 +998,7 @@ class MainActivity : ComponentActivity() {
                 window.decorView.post { showUpdateIfNeeded(updates.state.value) }
             }
             if (!isChangingConfigurations && !updates.state.value.autoInstall) {
-                updates.dismissOffer()
+                updates.dismissOffer(recordDismissal = true)
                 updates.cancelDownload()
             }
         }
@@ -924,7 +1020,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun updateOptions() {
-        updates.dismissOffer()
+        updates.dismissOffer(recordDismissal = false)
         val form = Form("Atualizações")
         form.note("Versão instalada ${updates.version}")
         val token = form.field("Token do GitHub", "").apply {
@@ -953,10 +1049,12 @@ class MainActivity : ComponentActivity() {
         val check = form.fields.button("Verificar atualizações") {
             val value = token.text.toString().trim()
             if (value.isNotEmpty()) {
-                if (!value.startsWith("github_pat_") || value.any { it <= ' ' || it >= '\u007f' }) {
-                    token.error = "Informe um token de acesso refinado do GitHub."
+                if (!(value.startsWith("github_pat_") || value.startsWith("ghp_")) ||
+                    value.length < 10 || value.any { it <= ' ' || it >= '\u007f' }) {
+                    token.error = "Informe um token válido do GitHub."
                     return@button
                 }
+                ensureNotificationPermission()
                 updates.check(value)
                 token.text.clear()
             } else if (updates.configured) updates.check()

@@ -24,6 +24,8 @@ import java.io.File
 import java.io.IOException
 import java.io.InterruptedIOException
 
+internal const val UPDATE_HISTORY_PREFS = "update_history"
+
 internal data class UpdateState(
     val release: Release? = null,
     val message: String = "",
@@ -37,9 +39,10 @@ internal data class UpdateState(
 )
 
 class UpdateManager internal constructor(app: Application, private val github: GitHubUpdates,
-    private val store: ApiKeyStore, historyName: String = "update_history") : AndroidViewModel(app) {
+    private val store: ApiKeyStore, private val historyName: String = UPDATE_HISTORY_PREFS) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, GitHubUpdates(), ApiKeyStore(app, "github_updates_v1"))
     private val history = app.getSharedPreferences(historyName, Context.MODE_PRIVATE)
+    private val isProduction get() = historyName == UPDATE_HISTORY_PREFS
     val lastCheck: String get() {
         val time = history.getLong("time", 0L)
         if (time == 0L) return "Nenhuma verificação registrada."
@@ -56,7 +59,22 @@ class UpdateManager internal constructor(app: Application, private val github: G
     private var operation: Job? = null
 
     init {
-        if (configured) check(automatic = true)
+        if (configured) {
+            if (isProduction) UpdateScheduler.schedule(app)
+            check(automatic = true)
+        }
+    }
+
+    private fun readTokenOrThrow(): String {
+        val token = try {
+            store.read()
+        } catch (_: Exception) {
+            throw UpdateError(
+                "Não foi possível ler o token protegido. Substitua-o em Configurações → Atualizações.",
+                authentication = true
+            )
+        }
+        return token ?: throw UpdateError("Configure o acesso ao GitHub.", authentication = true)
     }
 
     private fun run(initial: UpdateState, checking: Boolean = false, task: suspend () -> UpdateState) {
@@ -88,25 +106,62 @@ class UpdateManager internal constructor(app: Application, private val github: G
         }
     }
 
-    fun check(newToken: String? = null, automatic: Boolean = false) =
-        run(UpdateState(message = "Verificando atualizações…", offer = automatic), checking = true) {
-            val token = newToken ?: store.read() ?: throw UpdateError("Configure o acesso ao GitHub.")
+    fun checkIfDue() {
+        if (!configured || operation?.isActive == true) return
+        val last = history.getLong("time", 0L)
+        if (System.currentTimeMillis() - last < AUTO_CHECK_COOLDOWN_MS) return
+        check(automatic = true)
+    }
+
+    fun check(newToken: String? = null, automatic: Boolean = false, forceOffer: Boolean = false) =
+        run(UpdateState(message = "Verificando atualizações…", offer = automatic || forceOffer), checking = true) {
+            val token = newToken ?: readTokenOrThrow()
             val release = github.latest(token)
-            if (newToken != null) store.save(newToken)
+            if (newToken != null) {
+                try {
+                    store.save(newToken)
+                } catch (_: Exception) {
+                    throw UpdateError("Não foi possível proteger o token neste aparelho.", authentication = true)
+                }
+                history.edit().remove("dismissedCode").remove("notifiedCode").apply()
+                if (isProduction) UpdateScheduler.schedule(getApplication())
+            }
             if (release.code > PackageInfoCompat.getLongVersionCode(installed)) {
-                UpdateState(release, "Atualização disponível.", offer = automatic)
+                val dismissedCode = history.getInt("dismissedCode", 0)
+                val shouldOffer = forceOffer || (automatic && dismissedCode != release.code)
+                UpdateState(release, "Atualização disponível.", offer = shouldOffer)
             } else {
+                history.edit().remove("dismissedCode").remove("notifiedCode").apply()
+                if (isProduction) UpdateNotifications.cancel(getApplication())
                 UpdateState(message = "O aplicativo está atualizado.", availableVersion = release.name)
             }
         }
 
-    fun dismissOffer() {
-        current.value = current.value.copy(offer = false, autoInstall = false)
+    fun dismissOffer(recordDismissal: Boolean = true) {
+        val snapshot = current.value
+        if (recordDismissal && snapshot.release != null && snapshot.offer) {
+            history.edit().putInt("dismissedCode", snapshot.release.code).apply()
+        }
+        current.value = snapshot.copy(offer = false, autoInstall = false)
+    }
+
+    fun openOfferIfAvailable() {
+        val snapshot = current.value
+        if (snapshot.release != null) {
+            current.value = snapshot.copy(offer = true)
+        } else if (configured) {
+            check(automatic = true, forceOffer = true)
+        }
     }
 
     fun removeToken() = run(UpdateState(message = "Removendo acesso…")) {
         store.remove()
         apk.delete()
+        history.edit().remove("dismissedCode").remove("notifiedCode").apply()
+        if (isProduction) {
+            UpdateScheduler.cancel(getApplication())
+            UpdateNotifications.cancel(getApplication())
+        }
         UpdateState(message = "Acesso ao GitHub removido.")
     }
 
@@ -122,7 +177,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
             val partial = File(folder, "update.part")
             apk.delete()
             try {
-                val token = store.read() ?: throw UpdateError("Configure o acesso ao GitHub.")
+                val token = readTokenOrThrow()
                 github.download(token, release, partial) { percent ->
                     current.value = UpdateState(release, "Baixando…", busy = true, progress = percent, offer = automatic)
                 }
@@ -141,6 +196,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
         run(UpdateState(release, "Preparando instalação…")) {
             val app = getApplication<Application>()
             verifyArchive(app, apk, release)
+            if (isProduction) UpdateNotifications.cancel(app)
             val installer = app.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             params.setAppPackageName(app.packageName)
@@ -160,12 +216,16 @@ class UpdateManager internal constructor(app: Application, private val github: G
                         (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
                     session.commit(PendingIntent.getBroadcast(app, id, callback, flags).intentSender)
                 }
-            } catch (error: Exception) {
+            } catch (_: Exception) {
                 installer.abandonSession(id)
                 throw UpdateError("Não foi possível iniciar a instalação. Verifique as permissões e o espaço livre.")
             }
             UpdateState(release, "Confirme a instalação no Android. Se cancelar, você pode tentar novamente.", ready = true)
         }
+    }
+
+    private companion object {
+        const val AUTO_CHECK_COOLDOWN_MS = 5L * 60L * 1000L
     }
 }
 
@@ -221,6 +281,7 @@ class InstallResult : BroadcastReceiver() {
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 File(context.cacheDir, "updates/update.apk").delete()
+                UpdateNotifications.cancel(context)
                 "Atualização instalada."
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> "Instalação cancelada."
