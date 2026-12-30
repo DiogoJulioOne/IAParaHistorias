@@ -86,6 +86,8 @@ jobs:
           api-level: 35
           arch: x86_64
           target: google_apis
+          disk-size: 2048M
+          emulator-boot-timeout: 240
           script: bash gradlew --no-daemon :app:connectedDebugAndroidTest
       - name: Assinar e verificar o APK
         env:
