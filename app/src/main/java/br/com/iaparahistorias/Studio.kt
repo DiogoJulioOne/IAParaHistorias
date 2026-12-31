@@ -16,8 +16,15 @@ internal data class GenerationTiming(
 )
 
 class Studio internal constructor(app: Application, val db: Library, provider: AIProvider) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db").addMigrations(migration, continuityMigration, openingMigration, memoryMigration).build().library(),
-        GeminiProvider(ApiKeyStore(app)::read))
+    constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db")
+        .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration).build())
+
+    private constructor(app: Application, room: Stories) :
+        this(app, room.library(), GeminiProvider(ApiKeyStore(app)::read)) {
+        viewModelScope.launch(Dispatchers.IO) {
+            EmbeddingIndexer(room.embeddings(), LocalEmbeddings(app.assets)).observe(running)
+        }
+    }
 
     private val engine = NarrativeEngine(provider)
     private val extractor = MemoryExtractor(provider)

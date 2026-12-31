@@ -20,7 +20,7 @@ class ContinuityTest {
 
     @Before fun open() {
         room = Room.databaseBuilder(app, Stories::class.java, path)
-            .addMigrations(migration, continuityMigration, openingMigration, memoryMigration).build()
+            .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration).build()
     }
 
     @After fun close() {
@@ -143,6 +143,7 @@ class ContinuityTest {
         assertTrue(ContextAssembler.assemble(context, 16000, "", "").contains("Vento na estação"))
     }
 
+    @Test fun migrateFromVersionFive() = migrationFrom(5)
     @Test fun migrateFromVersionFour() = migrationFrom(4)
     @Test fun migrateFromVersionThree() = migrationFrom(3)
     @Test fun migrateFromVersionTwo() = migrationFrom(2)
@@ -170,14 +171,14 @@ class ContinuityTest {
                 (1,'Personagens','Lia','{}','Aprovada','','',0,0,1,'',''),
                 (1,'Memória','Fato','Livro','Aprovada','','',0,0,1,'',''),
                 (1,'Conversa','Você','Olá','Conversa','','',0,0,1,'','')""")
-            if (version >= 3) sqlite.execSQL("INSERT INTO SceneState VALUES(1,1,0,'','','[]','','[]','[]',5,7,1)")
+            if (version >= 3) sqlite.execSQL("INSERT INTO SceneState(storyId,activeChapterId,sceneIndex,location,povMode,presentCharacterIds,immediateGoal,openConflicts,narrativeHooks,canonRev,workingRev,updatedAt) VALUES(1,1,0,'','','[]','','[]','[]',5,7,1)")
             sqlite.version = version
         }
         open()
         assertEquals("História", db.book(1)!!.title)
         assertEquals("", db.book(1)!!.opening)
         assertNull(db.opening(1))
-        if (version == 3) assertEquals(7L, db.state(1)!!.workingRev)
+        if (version >= 3) assertEquals(7L, db.state(1)!!.workingRev)
         assertEquals(4, db.all(1).size)
         assertEquals("A chave", db.candidates(1, "continue").excerpt)
         assertEquals("Lia", db.get(1, 2)!!.title)

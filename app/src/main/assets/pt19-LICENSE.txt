@@ -1,0 +1,41 @@
+IAParaHistorias · pt19-int8-v1
+
+Original weights: Guilherme Miranda, m2v-bge-m3-ptbr-en
+https://huggingface.co/guilherme-miranda/m2v-bge-m3-ptbr-en/tree/9312b0082f8dbdfb97c5c97f8797534a0ca5a5d9
+Teacher: Beijing Academy of Artificial Intelligence, BGE-M3
+https://huggingface.co/BAAI/bge-m3
+Distillation method: Model2Vec, MinishLab
+https://github.com/MinishLab/model2vec
+
+The packaged asset is a modified subset of the original model, distributed under the MIT license.
+The vocabulary was reduced to 6,144 Latin subwords selected for Portuguese and narrative use.
+The first 64 PCA coordinates were retained and quantized to signed 8-bit values per row.
+The Kotlin implementation uses Unigram segmentation, mean pooling and L2 normalization.
+There is no remote inference or model download at runtime.
+
+Original weights SHA-256:
+659a7cabe98f68539c25b5fce037fc7919561ce271c29f8c8f894f6eae5c7044
+Packaged asset SHA-256:
+b3d0e5f92be846fbec171b7189e9eb3a730aa39aacd126bddee67d6d4fd12956
+
+MIT License
+
+Copyright (c) Guilherme Miranda and the respective upstream model contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

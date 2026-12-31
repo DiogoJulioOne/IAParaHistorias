@@ -176,9 +176,19 @@ abstract class Library {
     @Upsert protected abstract suspend fun put(entry: Entry): Long
     @Query("UPDATE Book SET updated=:time WHERE id=:id")
     protected abstract suspend fun touch(id: Long, time: Long)
+    @Query("""DELETE FROM Embedding WHERE book=:book AND NOT EXISTS
+        (SELECT 1 FROM EmbeddingSource WHERE embedding=Embedding.id)""")
+    protected abstract suspend fun clearUnusedEmbeddings(book: Long)
+
     @Query("DELETE FROM Passage WHERE owner=:id")
     protected abstract suspend fun clear(id: Long)
-    @Insert protected abstract suspend fun index(passages: List<Passage>)
+    @Insert protected abstract suspend fun index(passages: List<Passage>): List<Long>
+
+    @Query("""SELECT p.body, s.embedding FROM Passage p JOIN EmbeddingSource s ON s.passage=p.rowid
+        JOIN Embedding v ON v.id=s.embedding WHERE p.owner=:owner AND v.book=:book""")
+    protected abstract suspend fun indexedPassages(owner: Long, book: Long): List<IndexedPassage>
+
+    @Insert protected abstract suspend fun rebind(sources: List<EmbeddingSource>)
     @Query("DELETE FROM Entry WHERE book=:book AND (id=:id OR (kind='Versão' AND parent=:id))")
     protected abstract suspend fun erase(book: Long, id: Long)
 
@@ -294,6 +304,7 @@ abstract class Library {
         val before = get(entry.book, entry.id) ?: return
         reviewDependents(before, null)
         erase(entry.book, entry.id)
+        clearUnusedEmbeddings(entry.book)
         revise(before, null)
         touch(entry.book, System.currentTimeMillis())
     }
@@ -327,9 +338,19 @@ abstract class Library {
         val inserted = put(record)
         val saved = if (entry.id == 0L) record.copy(id = inserted) else record
         if (entry.kind != VERSION && (entry.kind != CHAT || entry.status != "Gerando")) {
+            val retained = if (previous != null && saved.kind != CHAT && saved.isCurrent() && saved.text.isNotBlank())
+                indexedPassages(saved.id, saved.book).associate { it.body to it.embedding }
+            else emptyMap()
             clear(saved.id)
             val parts = (entry.title + "\n" + entry.text).windowed(1100, 940, partialWindows = true)
-            index(parts.map { Passage(owner = saved.id, body = it) })
+            val ids = index(parts.map { Passage(owner = saved.id, body = it) })
+            if (retained.isNotEmpty()) {
+                val unchanged = parts.mapIndexedNotNull { i, text ->
+                    retained[text]?.let { EmbeddingSource(ids[i], it, saved.revision) }
+                }
+                if (unchanged.isNotEmpty()) rebind(unchanged)
+            }
+            if (previous != null && entry.kind != CHAT) clearUnusedEmbeddings(entry.book)
         }
         if (previous != null && (previous.text != saved.text || previous.status != saved.status)) {
             reviewDependents(previous, saved)
@@ -476,7 +497,9 @@ val openingMigration = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Book::class, Entry::class, Passage::class, SearchText::class, SceneState::class], version = 5)
+@Database(entities = [Book::class, Entry::class, Passage::class, SearchText::class, SceneState::class,
+    Embedding::class, EmbeddingSource::class], version = 6)
 abstract class Stories : RoomDatabase() {
     abstract fun library(): Library
+    internal abstract fun embeddings(): EmbeddingDao
 }
