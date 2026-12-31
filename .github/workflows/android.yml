@@ -125,7 +125,7 @@ jobs:
             ${{ env.APK }}.sha256
           if-no-files-found: error
           retention-days: 1
-      - name: Publicar versão privada
+      - name: Publicar versão pública
         env:
           GH_TOKEN: ${{ github.token }}
         if: github.event_name == 'push' || inputs.publish

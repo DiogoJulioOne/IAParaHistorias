@@ -1,4 +1,4 @@
-# IAParaHistorias 3.1.2
+# IAParaHistorias 3.1.3
 
 O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona por HTTPS diretamente com o Gemini. A biblioteca, as memórias e os capítulos ficam no celular. O computador só é necessário para desenvolver ou compilar o app.
 
@@ -12,7 +12,7 @@ O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona
 
 ## Arquitetura
 
-A interface usa Studio, NarrativeEngine, AIProvider e GeminiProvider. O motor monta o contexto a partir do Room, do FTS4, da cena, do trecho ativo, das memórias e das mensagens recentes. O Gemini recebe os dados selecionados, a tarefa e as regras do modo narrativo. A chave fica no armazenamento privado protegido pelo Keystore. O código Python permanece como referência histórica.
+A interface usa Studio, NarrativeEngine, AIProvider e GeminiProvider. O motor monta o contexto a partir do Room, do FTS4, da cena, do trecho ativo, das memórias e das mensagens recentes. O Gemini recebe os dados selecionados, a tarefa e as regras do modo narrativo. A chave fica no armazenamento privado protegido pelo Keystore. O app usa a API do Gemini diretamente e recebe os fragmentos por SSE. A execução local exige apenas o Android. O GitHub Actions calcula a versão, executa os testes, assina e publica o APK e seu SHA-256.
 
 As respostas são sugestões. A aprovação e a aplicação de texto ao rascunho são ações explícitas. O app mantém as versões anteriores. O cancelamento interrompe a chamada e uma revisão desatualizada impede a aplicação automática.
 
@@ -21,14 +21,20 @@ As respostas são sugestões. A aprovação e a aplicação de texto ao rascunho
 - Escolha o modo na tela inicial e crie uma obra. Use a engrenagem para alterar a aparência e as preferências de escrita e leitura.
 - No Modo Autor, abra Capítulos, edite um rascunho e aprove o texto para torná-lo oficial. Para reescrever um trecho, selecione o texto e escolha Trecho. Toque na resposta para comparar ou aplicar a versão. Histórico permite restaurar versões anteriores.
 - Nos modos Narrador e Imersivo, toque na resposta e escolha Salvar como cena para registrar a sugestão. No Imersivo, use o ícone de personagem para abrir a ficha, o diário, os pertences e a perspectiva da cena.
-- Em Conhecimento, cadastre os fatos, crenças, rumores e segredos de cada personagem. Use a perspectiva do NPC em cena para limitar os dados enviados. O diário e a opção O que você sabe usam a perspectiva do jogador. Mantenha nomes de personagens distintos. A identidade da perspectiva é vinculada ao nome.
+- Em Conhecimento, cadastre os fatos, crenças, rumores e segredos de cada personagem. Use a perspectiva do NPC em cena para limitar os dados enviados. O diário e a opção O que você sabe usam a perspectiva do jogador. Mantenha nomes de personagens distintos. Os registros de conhecimento podem ser associados ao identificador do personagem.
 - Toque na resposta para cadastrar uma sugestão. Revise o estado do registro para aprová-lo. Em Memória, a opção Contexto mostra a última seleção durante a sessão.
 
 ## Memória e dados
 
+O Room mantém as quatro camadas de memória, os vínculos entre entidades, o histórico de correções e o estado da cena. A extração usa o modelo de memória selecionado após a conclusão de turnos relevantes.
+
 A recuperação combina FTS4 e vetores esparsos de conceitos com um vocabulário local de sinônimos e relações. O sistema usa resumos extrativos de capítulos, cenas e arcos. A detecção de possíveis contradições compara registros oficiais com o mesmo título, categoria e destinatário. A compreensão de paráfrases depende do vocabulário e das relações cadastradas.
 
 Configurações → Dados e armazenamento permite exportar um JSON com histórias, registros e imagens. A importação adiciona cópias à biblioteca. O JSON inclui conteúdo privado em texto legível. Desinstalar o app apaga o banco local e as imagens.
+
+## Atualizações
+
+O aplicativo consulta as releases públicas do GitHub ao abrir e em segundo plano. A verificação manual fica em **Configurações → Atualizações**. O Android pede confirmação para instalar o APK após a verificação da integridade, do pacote e da assinatura.
 
 ## Compilação e testes Android
 
