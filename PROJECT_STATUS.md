@@ -1,3 +1,24 @@
+# IAParaHistorias 3.3.2 · Atualizador sem versão obsoleta
+
+Versão 3.3.2, código 23, pacote `br.com.iaparahistorias`. Correção restrita ao sistema de atualização; arquitetura, memórias, resumos, temas, credenciais e certificado de assinatura preservados.
+
+## Correção do atualizador
+
+- **Comparação sempre atualizada**: `UpdateManager` passou a ler o `versionCode` instalado em cada decisão (`check`, `download`, `install`, `openOfferIfAvailable`) em vez de reutilizar o `PackageInfo` capturado uma única vez na criação do ViewModel.
+- **Cache invalidado**: quando a versão remota é igual ou inferior à instalada, o APK baixado anteriormente em `cacheDir/updates/update.apk` é apagado, e `download`/`install` abortam com mensagem de "já está atualizado" caso o `versionCode` remoto não seja superior ao instalado no momento da ação.
+- **Oferta protegida**: `openOfferIfAvailable` (toque na notificação) só reexibe o pop-up se a versão em estado ainda for superior à instalada; caso contrário, refaz a verificação.
+- **Comportamento confirmado**: versão remota superior oferece atualização; igual informa "O aplicativo está atualizado." sem botão de instalação; inferior idem. O pop-up, as notificações, o download com SHA-256 e a instalação via `PackageInstaller` permanecem inalterados, assim como a consulta pública sem token e o respeito a `rateLimitUntil`.
+
+## Validação
+
+- **Testes unitários**: 22 aprovados, 0 falhas.
+- **Testes instrumentados (`Pixel_6`, Android 15)**: 73 aprovados, 0 falhas. Novos testes de regressão em `UpdateManagerTest`: versão remota igual, superior e inferior à instalada; remoção do APK em cache quando não há atualização.
+- **Verificação ao vivo**: consulta real a `releases/latest` no emulador com a versão instalada retornou "O aplicativo está atualizado.", sem oferta.
+- **Lint (`lintDebug`)**: 0 erros.
+- **Compilação**: `assembleDebug`, `assembleDebugAndroidTest` aprovados.
+
+---
+
 # IAParaHistorias 3.3.1 · Arquitetura Android
 
 Versão 3.3.1, código 22, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.

@@ -145,6 +145,80 @@ class UpdateManagerTest {
         }
     }
 
+    private fun releaseBody(code: Int) = """{"tag_name":"v9.9","body":"Notas","assets":[{"name":"IAParaHistorias-$code.apk","id":42,"size":1024,"state":"uploaded","digest":"sha256:${"a".repeat(64)}"}]}"""
+
+    private fun githubWithRelease(code: Int): GitHubUpdates {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .message("teste").code(200).body(releaseBody(code).toResponseBody()).build()
+        }.build()
+        return GitHubUpdates(client)
+    }
+
+    private suspend fun checkRemote(code: Int) = runBlocking {
+        val alias = UUID.randomUUID().toString()
+        val store = ApiKeyStore(app, alias)
+        val manager = withContext(Dispatchers.Main) { UpdateManager(app, githubWithRelease(code), store, alias) }
+        try {
+            withTimeout(10000) {
+                val state = manager.state.first { !it.busy }
+                if (code <= installedCode()) {
+                    assertNull("versão $code não pode oferecer instalação", state.release)
+                    assertFalse(state.offer)
+                    assertFalse(state.ready)
+                    assertTrue(state.message.contains("atualizado"))
+                } else {
+                    assertEquals(code.toLong(), state.release?.code?.toLong())
+                    assertFalse(state.ready)
+                }
+            }
+        } finally {
+            manager.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            store.remove()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+
+    private fun installedCode(): Long = androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+        app.packageManager.getPackageInfo(app.packageName, 0))
+
+    @Test fun equalRemoteVersionStaysUpdated() = runBlocking {
+        checkRemote(installedCode().toInt())
+    }
+
+    @Test fun newerRemoteVersionIsOfferedWithoutReadyInstall() = runBlocking {
+        checkRemote((installedCode() + 1).toInt())
+    }
+
+    @Test fun olderRemoteVersionStaysUpdated() = runBlocking {
+        checkRemote((installedCode() - 1).toInt())
+    }
+
+    @Test fun staleDownloadedApkIsRemovedWhenUpToDate() = runBlocking {
+        val alias = UUID.randomUUID().toString()
+        val store = ApiKeyStore(app, alias)
+        val apkFile = java.io.File(app.cacheDir, "updates/update.apk")
+        apkFile.parentFile?.mkdirs()
+        apkFile.writeBytes(byteArrayOf(1, 2, 3))
+        val manager = withContext(Dispatchers.Main) {
+            UpdateManager(app, githubWithRelease(installedCode().toInt()), store, alias)
+        }
+        try {
+            withTimeout(10000) {
+                val state = manager.state.first { !it.busy }
+                assertTrue(state.message.contains("atualizado"))
+                assertFalse(state.offer)
+                assertFalse(state.ready)
+                assertFalse("APK em cache deve ser removado", apkFile.exists())
+            }
+        } finally {
+            manager.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            apkFile.delete()
+            store.remove()
+            app.deleteSharedPreferences(alias)
+        }
+    }
+
     @Test fun checksWithoutStoredToken() = runBlocking {
         val alias = UUID.randomUUID().toString()
         val store = ApiKeyStore(app, alias)
