@@ -1,6 +1,6 @@
 plugins {
-    id("com.android.application") version "9.3.3"
-    id("com.google.devtools.ksp") version "2.3.7"
+    id("com.android.application")
+    id("com.google.devtools.ksp")
 }
 android {
     namespace = "br.com.iaparahistorias"
@@ -16,7 +16,8 @@ android {
     }
 }
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation(project(":core"))
+    implementation(project(":magic-library"))
     testImplementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.7.0")
@@ -27,5 +28,6 @@ dependencies {
     implementation("androidx.room:room-runtime:2.8.4")
     implementation("androidx.room:room-ktx:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
+    add("kspAndroidTest", "androidx.room:room-compiler:2.8.4")
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }

@@ -51,7 +51,7 @@ class UpdateCheckJob : JobService() {
             try {
                 val history = getSharedPreferences(UPDATE_HISTORY_PREFS, Context.MODE_PRIVATE)
                 if (System.currentTimeMillis() < history.getLong("rateLimitUntil", 0L)) return@launch
-                val store = ApiKeyStore(this@UpdateCheckJob, "github_updates_v1")
+                val store = updateCredentials()
                 val token = try { store.read()?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
                 val github = GitHubUpdates()
                 val release = try {
