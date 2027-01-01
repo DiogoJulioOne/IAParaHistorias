@@ -870,11 +870,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) showUpdateIfNeeded(updates.state.value)
+        if (hasFocus) {
+            if (updates.state.value.release != null) updates.revalidateOffer()
+            showUpdateIfNeeded(updates.state.value)
+        }
     }
 
     private fun showUpdateIfNeeded(state: UpdateState) {
         if ((state.busy && state.progress == null) || !hasWindowFocus() || isFinishing || isDestroyed || updateDialog != null) return
+        if (state.release != null && !updates.revalidateOffer()) return
         if (state.autoInstall) {
             updates.dismissOffer(recordDismissal = false)
             requestInstallation()
@@ -985,7 +989,7 @@ class MainActivity : ComponentActivity() {
         dialog.window?.setLayout((resources.displayMetrics.widthPixels * .92).toInt(), -2)
         val task = lifecycleScope.launch {
             updates.state.collect { result ->
-                if (result.autoInstall) {
+                if (result.autoInstall || result.release != release || !result.offer) {
                     dialog.dismiss()
                     return@collect
                 }
@@ -1003,10 +1007,11 @@ class MainActivity : ComponentActivity() {
         dialog.setOnDismissListener {
             task.cancel()
             updateDialog = null
-            if (updates.state.value.autoInstall) {
+            val current = updates.state.value
+            if (current.autoInstall || current.release != release) {
                 window.decorView.post { showUpdateIfNeeded(updates.state.value) }
             }
-            if (!isChangingConfigurations && !updates.state.value.autoInstall) {
+            if (!isChangingConfigurations && !current.autoInstall && current.release == release) {
                 updates.dismissOffer(recordDismissal = true)
                 updates.cancelDownload()
             }
@@ -1014,6 +1019,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestInstallation() {
+        if (!updates.state.value.ready || !updates.revalidateOffer()) return
         if (packageManager.canRequestPackageInstalls()) {
             updates.install()
             return
@@ -1031,7 +1037,12 @@ class MainActivity : ComponentActivity() {
     private fun updateOptions() {
         updates.dismissOffer(recordDismissal = false)
         val form = Form("Atualizações")
-        form.note("Versão instalada ${updates.version}")
+        val installed = TextView(this).apply {
+            textSize = 16f
+            setTextColor(getColor(R.color.ink))
+            setPadding(0, dp(10), 0, dp(8))
+        }
+        form.fields.addView(installed)
         form.note("As atualizações são públicas. Nenhuma conta do GitHub é necessária para consultar ou instalar.")
         val status = TextView(this).apply {
             setTextColor(getColor(R.color.ink))
@@ -1047,6 +1058,7 @@ class MainActivity : ComponentActivity() {
         }
         val collection = lifecycleScope.launch {
             updates.state.collect { state ->
+                installed.text = "Versão instalada ${updates.version}"
                 status.text = buildString {
                     append("Última verificação\n${updates.lastCheck}\n\n")
                     append(state.message)

@@ -39,7 +39,9 @@ internal data class UpdateState(
 )
 
 class UpdateManager internal constructor(app: Application, private val github: GitHubUpdates,
-    private val store: ApiKeyStore, private val historyName: String = UPDATE_HISTORY_PREFS) : AndroidViewModel(app) {
+    private val store: ApiKeyStore, private val historyName: String = UPDATE_HISTORY_PREFS,
+    private val installedPackage: () -> PackageInfo = { app.packageManager.getPackageInfo(app.packageName, 0) }
+) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, GitHubUpdates(), ApiKeyStore(app, "github_updates_v1"))
     private val history = app.getSharedPreferences(historyName, Context.MODE_PRIVATE)
     private val isProduction get() = historyName == UPDATE_HISTORY_PREFS
@@ -51,14 +53,8 @@ class UpdateManager internal constructor(app: Application, private val github: G
     }
     private val folder = File(app.cacheDir, "updates")
     private val apk = File(folder, "update.apk")
-    private val installed = app.packageManager.getPackageInfo(app.packageName, 0)
-    val version: String = installed.versionName.orEmpty()
-
-    private fun installedCode(): Long {
-        val context = getApplication<Application>()
-        return PackageInfoCompat.getLongVersionCode(
-            context.packageManager.getPackageInfo(context.packageName, 0))
-    }
+    val version: String get() = installedPackage().versionName.orEmpty()
+    private fun installedCode() = PackageInfoCompat.getLongVersionCode(installedPackage())
     val configured get() = store.hasKey()
     private val current = MutableStateFlow(UpdateState())
     internal val state = current.asStateFlow()
@@ -96,7 +92,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
             val result = try {
                 withContext(Dispatchers.IO) { task() }
             } catch (error: CancellationException) {
-                if (initial.progress != null) {
+                if (initial.progress != null && current.value.release == initial.release) {
                     current.value = UpdateState(initial.release, "Download cancelado.", offer = current.value.offer)
                 }
                 throw error
@@ -113,15 +109,33 @@ class UpdateManager internal constructor(app: Application, private val github: G
                 }
                 UpdateState(initial.release, reason, offer = initial.offer && (auth || initial.progress != null), authError = auth)
             }
+            val checked = if (result.release != null && result.release.code.toLong() <= installedCode()) upToDate() else result
             if (checking) {
                 history.edit().putLong("time", System.currentTimeMillis())
-                    .putString("result", result.message).apply()
+                    .putString("result", checked.message).apply()
             }
-            current.value = result
+            current.value = checked
         }
     }
 
+    private fun upToDate(): UpdateState {
+        apk.delete()
+        history.edit().remove("dismissedCode").remove("notifiedCode")
+            .putString("result", "O aplicativo está atualizado.").apply()
+        if (isProduction) UpdateNotifications.cancel(getApplication())
+        return UpdateState(message = "O aplicativo está atualizado.")
+    }
+
+    internal fun revalidateOffer(): Boolean {
+        val release = current.value.release ?: return false
+        if (release.code.toLong() > installedCode()) return true
+        if (current.value.progress != null) operation?.cancel()
+        current.value = upToDate()
+        return false
+    }
+
     fun checkIfDue() {
+        if (current.value.release != null && !revalidateOffer()) return
         if (operation?.isActive == true) return
         val now = System.currentTimeMillis()
         if (now < history.getLong("rateLimitUntil", 0L)) return
@@ -142,12 +156,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
                 val dismissedCode = history.getInt("dismissedCode", 0)
                 val shouldOffer = forceOffer || (automatic && dismissedCode != release.code)
                 UpdateState(release, "Atualização disponível.", offer = shouldOffer)
-            } else {
-                apk.delete()
-                history.edit().remove("dismissedCode").remove("notifiedCode").apply()
-                if (isProduction) UpdateNotifications.cancel(getApplication())
-                UpdateState(message = "O aplicativo está atualizado.", availableVersion = release.name)
-            }
+            } else upToDate()
         }
 
     fun dismissOffer(recordDismissal: Boolean = true) {
@@ -160,10 +169,10 @@ class UpdateManager internal constructor(app: Application, private val github: G
 
     fun openOfferIfAvailable() {
         val snapshot = current.value
-        if (snapshot.release != null && snapshot.release.code.toLong() > installedCode()) {
-            current.value = snapshot.copy(offer = true)
-        } else {
+        if (snapshot.release == null) {
             check(automatic = true, forceOffer = true)
+        } else if (revalidateOffer()) {
+            current.value = snapshot.copy(offer = true)
         }
     }
 
@@ -184,11 +193,9 @@ class UpdateManager internal constructor(app: Application, private val github: G
 
     fun download(automatic: Boolean = false) {
         val release = current.value.release ?: return
+        if (!revalidateOffer()) return
         run(UpdateState(release, "Baixando…", progress = 0, offer = automatic)) {
-            if (release.code.toLong() <= installedCode()) {
-                apk.delete()
-                return@run UpdateState(message = "O aplicativo já está atualizado.")
-            }
+            if (release.code.toLong() <= installedCode()) return@run upToDate()
             if (!folder.isDirectory && !folder.mkdirs()) throw IOException()
             if (folder.usableSpace < release.size * 2) throw UpdateError("Espaço insuficiente para baixar e instalar o APK.")
             val partial = File(folder, "update.part")
@@ -211,13 +218,10 @@ class UpdateManager internal constructor(app: Application, private val github: G
 
     fun install() {
         val release = current.value.release ?: return
-        if (!current.value.ready) return
+        if (!current.value.ready || !revalidateOffer()) return
         run(UpdateState(release, "Preparando instalação…")) {
             val app = getApplication<Application>()
-            if (release.code.toLong() <= installedCode()) {
-                apk.delete()
-                return@run UpdateState(message = "Esta versão já está instalada.")
-            }
+            if (release.code.toLong() <= installedCode()) return@run upToDate()
             verifyArchive(app, apk, release)
             if (isProduction) UpdateNotifications.cancel(app)
             val installer = app.packageManager.packageInstaller

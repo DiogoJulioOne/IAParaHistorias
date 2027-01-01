@@ -164,6 +164,7 @@ class UpdateManagerTest {
                 val state = manager.state.first { !it.busy }
                 if (code <= installedCode()) {
                     assertNull("versão $code não pode oferecer instalação", state.release)
+                    assertNull(state.availableVersion)
                     assertFalse(state.offer)
                     assertFalse(state.ready)
                     assertTrue(state.message.contains("atualizado"))
@@ -192,6 +193,42 @@ class UpdateManagerTest {
 
     @Test fun olderRemoteVersionStaysUpdated() = runBlocking {
         checkRemote((installedCode() - 1).toInt())
+    }
+
+    @Test fun installedVersionChangesWhileOfferIsOpen() = runBlocking {
+        val alias = UUID.randomUUID().toString()
+        val store = ApiKeyStore(app, alias)
+        val installed = app.packageManager.getPackageInfo(app.packageName, 0)
+        val code = installedCode().toInt() + 1
+        val manager = withContext(Dispatchers.Main) {
+            UpdateManager(app, githubWithRelease(code), store, alias) { installed }
+        }
+        try {
+            withTimeout(10000) {
+                val initial = manager.state.first { !it.busy }
+                assertTrue(initial.offer)
+                assertEquals("9.9", initial.availableVersion)
+                withContext(Dispatchers.Main) {
+                    installed.versionName = "9.9"
+                    if (android.os.Build.VERSION.SDK_INT >= 28) installed.longVersionCode = code.toLong()
+                    else {
+                        @Suppress("DEPRECATION")
+                        installed.versionCode = code
+                    }
+                    manager.checkIfDue()
+                    assertEquals("9.9", manager.version)
+                    assertNull(manager.state.value.release)
+                    assertNull(manager.state.value.availableVersion)
+                    assertFalse(manager.state.value.offer)
+                    assertFalse(manager.state.value.ready)
+                    assertTrue(manager.lastCheck.contains("atualizado"))
+                }
+            }
+        } finally {
+            manager.viewModelScope.coroutineContext[Job]?.cancelAndJoin()
+            store.remove()
+            app.deleteSharedPreferences(alias)
+        }
     }
 
     @Test fun staleDownloadedApkIsRemovedWhenUpToDate() = runBlocking {
