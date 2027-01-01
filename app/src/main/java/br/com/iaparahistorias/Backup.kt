@@ -21,7 +21,7 @@ class Backup(private val context: Context, private val db: Library) {
         return file.path
     }
 
-    suspend fun export(uri: Uri) {
+    suspend fun exportPayload(): JSONObject {
         val stories = JSONArray()
         for (book in db.books().first()) {
             val entries = JSONArray()
@@ -41,14 +41,23 @@ class Backup(private val context: Context, private val db: Library) {
                 .put("cover", image(book.cover)).put("entries", entries)
                 .put("scene", db.state(book.id)?.exportState()))
         }
-        val root = JSONObject().put("version", 2).put("stories", stories)
-        requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use { it.write(root.toString()) }
+        return JSONObject().put("version", 2).put("stories", stories)
+    }
+
+    suspend fun export(uri: Uri) {
+        requireNotNull(context.contentResolver.openOutputStream(uri)).bufferedWriter().use {
+            it.write(exportPayload().toString())
+        }
     }
 
     suspend fun restore(uri: Uri) {
         val root = requireNotNull(context.contentResolver.openInputStream(uri)).bufferedReader().use {
             JSONObject(it.readText())
         }
+        importPayload(root)
+    }
+
+    suspend fun importPayload(root: JSONObject) {
         require(root.getInt("version") == 2) { "Formato incompatível" }
         val stories = root.getJSONArray("stories")
         val restored = mutableListOf<Pair<Book, List<Entry>>>()

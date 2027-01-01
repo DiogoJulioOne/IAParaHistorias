@@ -1,3 +1,30 @@
+# IAParaHistorias 4.0 · Fase 1B — Infraestrutura de backup e restauração
+
+Branch `fase-1a-4.0` (sobre `50eb8eb`, Fase 1A). Infraestrutura apenas: nenhuma tela, nenhuma mudança de `versionName`/`versionCode`, nenhum esquema novo na Biblioteca Mágica.
+
+## Implementado
+
+- **Formato versionado `iapbackup` (`core/BackupManifest.kt`)**: manifesto JSON com `formatVersion`, data de criação, versão do app, escopos (`stories`, `magic-library`) e SHA-256 por entrada; limites de entradas/tamanho; rejeição de caminhos inseguros, duplicados e versões incompatíveis.
+- **Contêiner ZIP (`core/BackupArchive.kt`)**: `java.util.zip` puro, sem dependência nova; grava `manifest.json` primeiro; extração com validação de path traversal e limites; leitura do manifesto sem extrair o restante.
+- **Criptografia opcional (`core/BackupCipher.kt`)**: AES-256-GCM + PBKDF2 (JCA padrão); envelope `IAPB` com salt/IV; arquivo `.iapb` quando há senha.
+- **Orquestrador (`app/VersionedBackup.kt`)**: `create(dest, scopes, password)`, `inspect(file, password)` e `restore(file, password)`. Restauração valida manifesto e todos os checksums antes de tocar no banco, é aditiva (mesma semântica do `importBooks`), e remove todo o diretório de trabalho ao final. Escopo `magic-library` preparado via contrato `MagicLibraryBackup` (`magic-library/.../MagicLibraryBackup.kt`), sem esquema de produção inventado.
+- **Compatibilidade (`app/Backup.kt`)**: `export(uri)`/`restore(uri)` legados preservados; extraídos `exportPayload()`/`importPayload()` reutilizados pelo backup versionado — o JSON de histórias continua `version: 2`, idêntico ao export atual. Chave Gemini e token GitHub nunca entram no payload.
+
+## Validação
+
+- **Testes unitários**: 32 aprovados, 0 falhas (10 novos em `BackupInfrastructureTest`: manifesto, paths maliciosos, ZIP traversal, cifra, adulteração).
+- **Testes instrumentados (`Pixel_6`, Android 15)**: 83 aprovados, 0 falhas (8 novos em `VersionedBackupTest`: round-trip com imagens, corrupção, truncamento, versão incompatível, entrada ausente sem efeito colateral, senha, ausência de credenciais, plumbing do escopo mágico).
+- **Compilação**: `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease` aprovados nos três módulos.
+- **Lint (`lintDebug`)**: 0 erros, 86 avisos (mesmo patamar anterior).
+
+## Pendente
+
+- Nenhuma interface de backup foi criada (Fase 1B é infraestrutura).
+- Implementação real de `MagicLibraryBackup` aguarda o esquema de produção da Biblioteca Mágica.
+- Validação em aparelho físico permanece pendente.
+
+---
+
 # IAParaHistorias 3.3.2 · Atualizador sem versão obsoleta
 
 Versão 3.3.2, código 23, pacote `br.com.iaparahistorias`. Correção restrita ao sistema de atualização; arquitetura, memórias, resumos, temas, credenciais e certificado de assinatura preservados.
