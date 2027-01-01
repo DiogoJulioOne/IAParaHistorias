@@ -1,4 +1,4 @@
-# IAParaHistorias 3.2.1
+# IAParaHistorias 3.2.2
 
 O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona por HTTPS diretamente com o Gemini. A biblioteca, as memórias e os capítulos ficam no celular. O computador só é necessário para desenvolver ou compilar o app.
 
@@ -32,7 +32,7 @@ A recuperação do chat combina FTS4 e vetores esparsos de conceitos com um voca
 
 A busca semântica local é um componente experimental separado do chat. O Room 6 mantém vetores de 64 dimensões gerados por `pt19-int8-v1` e seus vínculos com os trechos. O índice é atualizado em segundo plano. A consulta só considera trechos já indexados e válidos para a história e a perspectiva solicitadas. O modelo funciona offline e usa a [licença MIT](app/src/main/assets/pt19-LICENSE.txt).
 
-A avaliação em português encontrou a memória esperada entre os cinco primeiros resultados em 7 de 24 consultas. O fluxo atual do chat atingiu 13 de 24. Os resultados e as limitações estão em [PROJECT_STATUS.md](PROJECT_STATUS.md).
+A recuperação híbrida experimental combina até cinco resultados textuais prioritários com até dez resultados semânticos e o restante do ranking textual. O mecanismo exige uma correspondência textual relevante para complementar a busca, mantém as fontes e verifica a perspectiva e a revisão antes de montar o contexto. Os testes independentes mostraram perda de cobertura, por isso o chat continua com FTS4 e Recall. Os resultados e as limitações estão em [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 Configurações → Dados e armazenamento permite exportar um JSON com histórias, registros e imagens. A importação adiciona cópias à biblioteca. O JSON inclui conteúdo privado em texto legível. Desinstalar o app apaga o banco local e as imagens.
 

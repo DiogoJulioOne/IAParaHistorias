@@ -8,9 +8,9 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SemanticQualityTest {
-    private data class Example(val memory: String, val query: String, val distractor: String)
+    internal data class Example(val memory: String, val query: String, val distractor: String)
 
-    private val examples = listOf(
+    internal val examples = listOf(
         Example("O pai de Aldren morreu durante o cerco à capital.",
             "Por que Aldren tem medo de perder sua família?", "O pai de Aldrin venceu a batalha da capital."),
         Example("O monarca Périon abdicou do trono de prata.",
@@ -60,7 +60,7 @@ class SemanticQualityTest {
         Example("O aprendiz recebeu a tarefa de localizar o grimório perdido.",
             "Qual é a missão de encontrar o livro mágico?", "O aprendiz recebeu um livro de receitas.")
     )
-    private val absent = listOf("Quem inventou a locomotiva?", "Qual o preço da gasolina?",
+    internal val absent = listOf("Quem inventou a locomotiva?", "Qual o preço da gasolina?",
         "Quem governa Marte?", "Qual era a senha do computador?", "Onde fica o aeroporto?", "Quem ganhou o campeonato?")
 
     private data class Run(val position: Int, val count: Int, val ms: Double)

@@ -56,6 +56,7 @@ class SemanticScaleTest {
                 comparisons += elapsed
                 batches++
             }
+            val hybrid = HybridMemorySearch(room, search, timeoutMs = 30000)
             var previous = 0
             for (size in listOf(100, 1000, 5000, 10000)) {
                 seed(room, book, previous, size, model)
@@ -75,10 +76,21 @@ class SemanticScaleTest {
                 val status = "size=$size embeddingMs=${inference / 5e6} compareMs=${comparisons / 5e6} " +
                     "totalMs=${total / 5e6} deltaKiB=$delta"
                 InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("scale", status) })
+                val warm = hybrid.search(book, query)
+                val before = Debug.getPss()
+                val startedAt = System.nanoTime()
+                val samples = List(3) { hybrid.search(book, query) }
+                val totalMs = (System.nanoTime() - startedAt) / 3e6
+                val change = Debug.getPss() - before
+                assertTrue(samples.all { !it.fallback && it.matches == warm.matches && it.context.length <= 16000 })
+                val hybridStatus = "size=$size textMs=${samples.sumOf { it.textNs } / 3e6} " +
+                    "semMs=${samples.sumOf { it.semanticNs } / 3e6} fusionMs=${samples.sumOf { it.fusionNs } / 3e6} " +
+                    "totalMs=$totalMs deltaKiB=$change context=${warm.context.length}"
+                InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("hybridScale", hybridStatus) })
             }
             val started = CompletableDeferred<Unit>()
             val interrupted = SemanticMemorySearch(room, { LocalEmbeddings(app.assets) }) { started.complete(Unit) }
-            val task = async { interrupted.search(book, "tesouro") }
+            val task = async { HybridMemorySearch(room, interrupted).search(book, "tesouro") }
             withTimeout(5000) { started.await() }
             val start = System.nanoTime()
             task.cancelAndJoin()

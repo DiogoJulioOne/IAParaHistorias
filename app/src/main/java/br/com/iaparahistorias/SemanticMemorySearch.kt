@@ -18,7 +18,7 @@ internal data class SemanticFilter(
     val minimum: Double? = null
 )
 
-internal data class SemanticHit(val source: Hit, val passage: Long, val revision: Long, val similarity: Double)
+internal data class SemanticHit(val source: Hit, val passage: Long, val revision: Long, val similarity: Double, val model: EmbeddingModel)
 internal class SemanticModelUnavailable(cause: Exception) : Exception("Modelo local indisponível", cause)
 
 internal fun cosine(left: FloatArray?, right: FloatArray?): Double? {
@@ -50,6 +50,14 @@ private val ranking = compareByDescending<Ranked> { it.score }
     .thenByDescending { it.row.hit.status == "Corrigida" }
     .thenBy { it.row.passage }
 
+internal fun scopedVisibility(identities: Identities, viewer: String): MemoryVisibility? {
+    if (viewer == PUBLIC || viewer == PLAYER_ONLY) return MemoryVisibility(identities, viewer, person = null)
+    val person = identities.resolve(viewer) ?: return null
+    if (person.kind != CHARACTER || person.title in listOf(PUBLIC, PRIVATE, PLAYER_ONLY) ||
+        identities.resolve(person.title)?.id != person.id) return null
+    return MemoryVisibility(identities, viewer, person = person)
+}
+
 internal class SemanticMemorySearch(
     private val room: Stories,
     private val provider: () -> EmbeddingProvider,
@@ -57,15 +65,6 @@ internal class SemanticMemorySearch(
 ) {
     private val dao = room.embeddings()
     private val library = room.library()
-
-    private suspend fun visibility(book: Long, viewer: String): MemoryVisibility? {
-        val identities = Identities(library.entities(book))
-        if (viewer == PUBLIC || viewer == PLAYER_ONLY) return MemoryVisibility(identities, viewer, person = null)
-        val person = identities.resolve(viewer) ?: return null
-        if (person.kind != CHARACTER || person.title in listOf(PUBLIC, PRIVATE, PLAYER_ONLY) ||
-            identities.resolve(person.title)?.id != person.id) return null
-        return MemoryVisibility(identities, viewer, person = person)
-    }
 
     private fun SemanticFilter.accepts(hit: Hit, visibility: MemoryVisibility): Boolean {
         if (onlyFacts && (hit.status !in facts || hit.kind == PLAN || hit.category == "Ideias para capítulos futuros")) return false
@@ -98,7 +97,7 @@ internal class SemanticMemorySearch(
         require(limit in 0..100)
         require(filter.minimum == null || filter.minimum in -1.0..1.0)
         if (query.isBlank() || limit == 0 || book <= 0) return@withContext emptyList()
-        val access = visibility(book, filter.viewer) ?: return@withContext emptyList()
+        val access = scopedVisibility(Identities(library.entities(book)), filter.viewer) ?: return@withContext emptyList()
         val engine = provider()
         val model = engine.model
         val input = engine.use { embed(query, it) } ?: return@withContext emptyList()
@@ -130,7 +129,7 @@ internal class SemanticMemorySearch(
 
         // A indexação e a edição podem avançar durante a comparação. Só ler o texto dos finalistas.
         room.withTransaction {
-            val current = visibility(book, filter.viewer) ?: return@withTransaction emptyList()
+            val current = scopedVisibility(Identities(library.entities(book)), filter.viewer) ?: return@withTransaction emptyList()
             val sources = dao.searchSources(book, model.name, model.version, model.dimension,
                 best.map { it.row.passage }).associateBy { it.passage }
             val maxLength = sources.values.maxOfOrNull { it.hit.body.length } ?: return@withTransaction emptyList()
@@ -144,7 +143,7 @@ internal class SemanticMemorySearch(
                     sha256(hit.body.toByteArray()) != fresh.hash) return@mapNotNull null
                 if (hit.status != "Corrigida" && obsolete.any { hit.body.contains(it, ignoreCase = true) })
                     return@mapNotNull null
-                SemanticHit(hit, fresh.passage, fresh.revision, score)
+                SemanticHit(hit, fresh.passage, fresh.revision, score, model)
             }
         }
     }

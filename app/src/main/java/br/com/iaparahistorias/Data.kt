@@ -89,6 +89,11 @@ internal class MemoryVisibility(private val identities: Identities, private val 
     }
 }
 
+internal data class TextRetrieval(
+    val snapshot: Candidates, val eligible: List<Hit>, val scored: List<Pair<Hit, Double>>,
+    val priorities: List<Hit>, val recent: List<Hit>
+)
+
 @Dao
 abstract class Library {
     @Query("SELECT * FROM Book ORDER BY updated DESC")
@@ -414,27 +419,41 @@ abstract class Library {
         AND kind NOT IN ('Versão','Conversa') AND SearchText MATCH :terms""")
     protected abstract suspend fun lexical(book: Long, terms: String): List<Long>
 
+    @Query("SELECT e.id FROM Entry e WHERE e.book=:book " + validOrigin)
+    protected abstract suspend fun currentSources(book: Long): List<Long>
+
     @Transaction
-    open suspend fun candidates(id: Long, prompt: String, viewer: String = "", opening: Boolean = false): Candidates {
+    open suspend fun candidates(id: Long, prompt: String, viewer: String = "", opening: Boolean = false): Candidates =
+        retrieve(id, prompt, viewer, opening, false).snapshot
+
+    // O mecanismo híbrido chama esta leitura dentro da transação de validação final.
+    internal suspend fun retrieve(id: Long, prompt: String, viewer: String, opening: Boolean,
+                                  hybrid: Boolean): TextRetrieval {
         val book = requireNotNull(book(id))
         val state = requireNotNull(state(id))
         val active = state.activeChapterId?.let { get(id, it) }?.takeIf {
             it.kind in listOf(CHAPTER, SCENE) && it.visibleTo(viewer) && it.status != DISCARDED && it.text.isNotBlank()
         } ?: fallback(id)?.takeIf { it.visibleTo(viewer) }
         val identities = Identities(entities(id))
-        val visibility = MemoryVisibility(identities, viewer, opening)
+        val visibility = if (hybrid) requireNotNull(scopedVisibility(identities, viewer)) { "Perspectiva inválida" }
+            else MemoryVisibility(identities, viewer, opening)
         val perspective = visibility.perspective
         val scene = if (viewer.isBlank() || state.audience in listOf("", PUBLIC, perspective)) state else state.reset()
         val query = "$prompt ${identities.aliases(prompt)} ${scene.location} ${scene.immediateGoal} ${scene.lastEvent}"
         val terms = Recall.searchTerms(query).take(32)
         val owners = if (terms.isEmpty()) emptySet() else lexical(book.id,
             terms.joinToString(" OR ") { "\"$it\"" }).toSet()
+        val valid = if (hybrid) currentSources(id).toHashSet() else null
         val hits = passages(book.id, perspective, owners.toList()).filter {
-            it.owner != active?.id && visibility.allows(it)
+            it.owner != active?.id && (valid == null || it.owner in valid && it.audience != PRIVATE) &&
+                (visibility.allows(it) || hybrid && viewer == PLAYER_ONLY && it.audience == PLAYER_ONLY &&
+                    it.kind in listOf(PLAYER, DIARY, ITEMS))
         }
-        val player = if (book.mode == IMMERSIVE) playerPassages(id) else emptyList()
+        val player = if (book.mode == IMMERSIVE && (!hybrid || viewer == PLAYER_ONLY))
+            playerPassages(id).filter { valid == null || it.owner in valid } else emptyList()
 
-        val ranked = Recall.rank(query, hits)
+        val scored = Recall.scored(query, hits, if (hybrid) HybridRanking.anchors(query) else null)
+        val ranked = scored.map { it.first }
         val recent = hits.filter { it.status in facts }
             .distinctBy { it.owner }.take(20)
         val important = hits.filter { it.status == "Corrigida" || it.kind == RULES ||
@@ -449,7 +468,9 @@ abstract class Library {
         val history = dialogue(book.id).filter { it.visibleTo(perspective) ||
             (it.category == OPENING && it.audience == PUBLIC) }.reversed()
         val obsolete = replacements(id).filter { it.length >= 3 && !it.startsWith("{") }.distinct()
-        return Candidates(book, scene, active, memory, history, obsolete)
+        val snapshot = Candidates(book, scene, active, memory, history, obsolete)
+        val priorities = player + corrected + keyFacts + foundations + important + ongoing
+        return TextRetrieval(snapshot, hits, scored, priorities, recent)
     }
 
     @Transaction

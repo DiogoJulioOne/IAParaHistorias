@@ -90,7 +90,9 @@ object Recall {
     fun similar(query: String, text: String): Boolean =
         vector(terms(query)).intersect(vector(terms(text))).isNotEmpty()
 
-    fun rank(query: String, hits: List<Hit>): List<Hit> {
+    fun rank(query: String, hits: List<Hit>): List<Hit> = scored(query, hits).map { it.first }
+
+    internal fun scored(query: String, hits: List<Hit>, anchors: Set<String>? = null): List<Pair<Hit, Double>> {
         val exact = terms(query)
         val input = vector(exact)
         val linked = hits.filter { it.kind == LINKS || it.kind == CHARACTER }
@@ -98,6 +100,7 @@ object Recall {
             .flatMap { terms(it.title) }.toSet()
         return hits.mapNotNull { hit ->
             val words = terms(hit.body)
+            if (anchors != null && words.none { it in anchors }) return@mapNotNull null
             val concept = vector(words)
             val shared = input.count { it in concept }
             val literal = exact.count { it in words }
@@ -105,7 +108,7 @@ object Recall {
             if (shared + relation == 0) return@mapNotNull null
             val score = (shared + literal + relation * .65) / sqrt(1.0 + concept.size)
             hit to score
-        }.sortedByDescending { it.second }.map { it.first }
+        }.sortedByDescending { it.second }
     }
 
     fun summary(text: String): String {

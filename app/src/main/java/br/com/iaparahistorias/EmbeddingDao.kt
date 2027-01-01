@@ -49,12 +49,14 @@ private const val readySources = """
     AND v.model=:model AND v.version=:version AND v.dimension=:dimension
     AND """ + validEntry
 
-private const val searchable = readySources + """
+internal const val validOrigin = """
     AND (e.sourceId=0 OR EXISTS (SELECT 1 FROM Entry src
         WHERE src.id=e.sourceId AND src.book=e.book AND src.revision=e.sourceRevision
         AND src.status NOT IN ('Descartada','Revisar origem') AND src.category!='Desconhece'
         AND (src.audience='Público' OR src.audience=e.audience)))
 """
+
+private const val searchable = readySources + validOrigin
 
 private const val searchColumns = """
     SELECT p.rowid AS passage, e.revision, v.id AS embedding, v.hash, v.vector,

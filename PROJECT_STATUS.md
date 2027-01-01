@@ -1,10 +1,51 @@
-# IAParaHistorias 3.2.1 · Arquitetura Android
+# IAParaHistorias 3.2.2 · Arquitetura Android
 
-Versão 3.2.1, código 19, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
+Versão 3.2.2, código 20, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
 
 A limpeza removeu o servidor legado, seus adaptadores, contratos e testes exclusivos. A versão anterior está disponível no histórico Git em `v3.1.2`. O GitHub Actions mantém o cálculo da versão, os testes Android, a assinatura e a publicação do APK com checksum. O atualizador consulta as releases públicas sem exigir conta.
 
 A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O Room usa o esquema 6, introduzido na versão 3.2.0.
+
+## Fase 1.9C · Recuperação híbrida experimental
+
+`HybridMemorySearch` usa a seleção textual do Room, FTS4 e Recall, o modelo local `pt19-int8-v1` e o mesmo `ContextAssembler` do chat. O motor opera em segundo plano. A busca semântica devolve até dez trechos. A leitura final em transação verifica a história, a perspectiva, a revisão, a fonte e o conteúdo antes de mesclar os resultados. A perspectiva padrão é pública. O estado da cena, o trecho ativo, as mensagens recentes e as prioridades narrativas ficam separados da lista de correspondências. Uma lista vazia indica falta de evidências na consulta.
+
+A complementação mantém os cinco primeiros resultados textuais, acrescenta os semânticos e completa com o restante da lista textual, até 96 trechos únicos. Duplicatas usam o texto do trecho sem espaços nas extremidades, com preferência por correções. O mecanismo exige ao menos uma correspondência por termo informativo ou sinônimo. A recuperação textual continua disponível se o modelo falhar, faltar memória, o vetor estiver vazio, a indexação estiver incompleta ou o estágio semântico exceder 1.500 ms. A margem de 8 MiB no heap é uma precaução operacional. O cancelamento interrompe a consulta.
+
+### Avaliação offline
+
+`HybridQualityTest` reutiliza as 48 memórias da Fase 1.9B com 24 perguntas respondíveis e seis sem resposta. A validação independente usa 12 perguntas respondíveis e quatro sem resposta. A classificação mede as correspondências antes de montar o contexto. As linhas de FTS4 e Recall incluem a seleção real de `Library.candidates`, com as prioridades e os fatos recentes. O MRR considera a lista completa. A coluna FP conta consultas sem resposta com pelo menos um resultado.
+
+| Conjunto e estratégia | Recall@5 | Recall@10 | MRR | FP | Vazias | Caracteres médios |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original · FTS4 e Recall | 13/24 | 15/24 | 0,270 | 6/6 | 0 | 2.042 |
+| Original · Semântica | 7/24 | 14/24 | 0,195 | 6/6 | 0 | 4.345 |
+| Original · RRF | 13/24 | 15/24 | 0,379 | 0/6 | 10 | 1.788 |
+| Original · RRF ponderado | 14/24 | 15/24 | 0,390 | 0/6 | 10 | 1.788 |
+| Original · Normalização | 10/24 | 12/24 | 0,313 | 0/6 | 10 | 1.788 |
+| Original · Complementação | 14/24 | 15/24 | 0,397 | 0/6 | 10 | 1.788 |
+| Independente · FTS4 e Recall | 11/12 | 11/12 | 0,450 | 4/4 | 0 | 1.985 |
+| Independente · Semântica | 4/12 | 8/12 | 0,217 | 4/4 | 0 | 2.291 |
+| Independente · Complementação | 9/12 | 9/12 | 0,597 | 0/4 | 7 | 1.338 |
+
+O RRF usa 1/(10 + posição), com posições a partir de um. A variante ponderada duplica o peso textual. A normalização usa mínimo e máximo por lista, com peso igual. A complementação teve o maior MRR no conjunto original sem perda líquida no Recall@10. O modelo isolado encontrou sete respostas ausentes da lista textual. A complementação trouxe uma delas, o santuário submerso, e perdeu três respostas da lista textual. O pai de Aldren passou do terceiro para o primeiro lugar. A origem da princesa e a proibição de crianças na cripta saíram dos dez primeiros.
+
+A validação independente mostrou perda de duas respostas entre as dez primeiras, sobre a carta entregue ao inimigo e o custo da cura do lobo. A exigência de evidência textual reduz resultados irrelevantes e também bloqueia paráfrases sem vocabulário compartilhado. O chat permanece com FTS4 e Recall. Uma futura avaliação pode testar evidência por entidades e relações em um conjunto maior de consultas.
+
+O contexto montado em teste teve limite de 16 mil caracteres. A resposta esperada apareceu no contexto em 16/24 casos originais e 9/12 independentes com complementação, ante 17/24 e 12/12 no fluxo atual. As medições são locais, sem chamadas ao Gemini. A contagem de caracteres não mede tokens faturados.
+
+### Escala no emulador Android 15
+
+`SemanticScaleTest` usa vetores sintéticos e inferência real da consulta. Média de três consultas após aquecimento, com timeout ampliado para 30 segundos no teste. A etapa textual inclui a revalidação final. A combinação inclui a montagem do contexto.
+
+| Memórias | Texto (ms) | Semântica (ms) | Combinação (ms) | Total (ms) | Variação de PSS (KiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 19 | 32 | 6,6 | 58 | −1.700 |
+| 1.000 | 118 | 86 | 5,5 | 210 | +228 |
+| 5.000 | 793 | 429 | 7,1 | 1.231 | +10.888 |
+| 10.000 | 1.829 | 834 | 4,4 | 2.668 | −1.716 |
+
+O cancelamento durante a busca em 10 mil memórias levou 12,3 ms. O PSS varia com a coleta de lixo e não representa o pico de memória. O custo da seleção textual cresce com o tamanho da base. A validação em aparelho físico continua pendente.
 
 ## Fase 1.9B · Busca semântica local
 
