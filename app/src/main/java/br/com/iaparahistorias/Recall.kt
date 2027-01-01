@@ -111,11 +111,19 @@ object Recall {
         }.sortedByDescending { it.second }
     }
 
+    private val sentenceBreak = Regex("(?<=[.!?])\\s+|\\n+")
+    private val plot = Regex("segredo|promet|jurou|morreu|descobriu|revelou|decidiu|perdeu|recebeu|traiç|dívida|deve|ameaç|feri|desaparec|desabou|não |voltou|entregou|reconcilia|separaç", RegexOption.IGNORE_CASE)
+    internal fun events(text: String): List<String> = text.split(sentenceBreak)
+        .filter { plot.containsMatchIn(it) }.distinct()
+
     fun summary(text: String): String {
-        val sentences = text.split(Regex("(?<=[.!?])\\s+|\\n+")).filter { it.isNotBlank() }
+        val sentences = text.split(sentenceBreak).filter { it.isNotBlank() }.distinct()
         if (sentences.isEmpty()) return ""
-        val relevant = sentences.filter { it.contains(Regex("segredo|promet|jurou|morreu|descobriu|revelou|decidiu", RegexOption.IGNORE_CASE)) }
-        return (listOf(sentences.first()) + relevant.take(2) + sentences.last()).distinct()
-            .joinToString(" ").take(520)
+        val relevant = sentences.filter { plot.containsMatchIn(it) }
+        val chosen = (listOf(sentences.first(), sentences.last()) + relevant.take(3) +
+            sentences[sentences.size / 2]).toSet()
+        val ordered = sentences.filter { it in chosen }
+        val quota = 520 / ordered.size
+        return ordered.joinToString(" ") { it.take(quota) }.take(520)
     }
 }

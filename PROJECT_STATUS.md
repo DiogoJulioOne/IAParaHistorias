@@ -1,10 +1,68 @@
-# IAParaHistorias 3.3.0 · Arquitetura Android
+# IAParaHistorias 3.3.1 · Arquitetura Android
 
-Versão 3.3.0, código 21, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
+Versão 3.3.1, código 22, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
 
 A limpeza removeu o servidor legado, seus adaptadores, contratos e testes exclusivos. A versão anterior está disponível no histórico Git em `v3.1.2`. O GitHub Actions mantém o cálculo da versão, os testes Android, a assinatura e a publicação do APK com checksum. O atualizador consulta as releases públicas sem exigir conta.
 
 A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O Room usa o esquema 7. A migração 6 → 7 cria as tabelas de resumos e preserva as demais estruturas.
+
+## Fase 1.9E · Histórias extensas
+
+A suíte `LongStoryTest` usa histórias fictícias e um provedor local que registra as solicitações e devolve uma frase fixa. A campanha Maré de Vidro tem 30 personagens, 20 outros registros e até 200 capítulos. A avaliação observou os textos do Room, a seleção FTS4 e Recall, os quatro níveis de resumo e o contexto efetivamente entregue ao provedor simulado. As métricas abaixo correspondem a uma execução offline no emulador Android 15.
+
+### Continuidade e recuperação
+
+| Capítulos | Registros | Fontes selecionadas | Resumos no contexto | Caracteres sem → com resumos | Eventos antigos sem → com resumos |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 60 | 59 | 1 | 14.750 → 12.588 | 0 → 3/3 |
+| 25 | 75 | 69 | 1 | 15.999 → 12.711 | 0 → 6/6 |
+| 50 | 100 | 69 | 1 | 15.999 → 12.784 | 0 → 9/9 |
+| 100 | 150 | 69 | 1 | 15.999 → 12.861 | 0 → 10/10 |
+| 200 | 250 | 69 | 1 | 15.999 → 12.920 | 0 → 10/10 |
+
+O limite foi de 16 mil caracteres. A campanha usa capítulos com frases repetidas para exercitar o orçamento. A contagem de fontes distingue registros por ID. A campanha não contém mensagens recentes. A suíte de continuação usa dois turnos de histórico. Nenhum dos acontecimentos de referência apareceu duas vezes no contexto de Continue. Os eventos estavam nos quatro níveis de resumo. O capítulo 1 estabeleceu uma promessa retomada no 100, o objeto do capítulo 5 reapareceu no 80 e a traição do 12 foi revelada no 90. A dívida, o retorno do vigia e a ameaça voltaram nos capítulos 120, 140 e 170.
+
+As dez consultas específicas recuperaram as dez fontes no Room e no contexto. Recall@5 e Recall@10 foram 10/10, com MRR 0,458. A posição considera a ordem dos registros únicos da seleção, incluindo prioridades. As posições foram 2, 2, 2, 3, 2, 2, 2, 2, 4 e 2. A primeira ocorrência dos textos no contexto ficou entre os caracteres 12.354 e 13.500, com índice inicial zero. Três perguntas sem resposta tiveram zero correspondências diretas. O contexto ainda inclui informações de continuidade.
+
+As cinco paráfrases tiveram posições 16, ausente, 2, ausente e 2 na seleção textual. O contexto com resumos incluiu os cinco acontecimentos. A consulta ambígua sobre Lia e Lina gerou 17 correspondências diretas. A cobertura em perguntas indiretas continua dependente dos resumos e do vocabulário disponível.
+
+Os testes verificaram os perfis de 30 personagens, nomes semelhantes, apelidos, identidade alternativa, alterações de aparência e personalidade, relações direcionais e oito acontecimentos do romance. A cronologia preservou a ordem real, a ordem de leitura, flashbacks e dois eventos simultâneos. A mudança de perspectiva separou conhecimento, suspeita, desconhecimento, informação falsa, revelação posterior, diário e segredos. As 21 combinações de sete comandos de continuação e três modos preservaram os dados da cena e as instruções do modo. A resposta simulada serve para testar o transporte e o encerramento do fluxo.
+
+### Falhas observadas e correções
+
+- **Alta** — modificar um capítulo antigo substituía o capítulo ativo e apagava a localização. A revisão agora mantém a cena atual ao editar outro registro. A ativação explícita continua disponível.
+- **Alta** — a continuação de 200 capítulos perdia os dez acontecimentos de referência. A extração preserva frases intermediárias relevantes e a montagem reserva espaço para a visão da história antes dos trechos antigos. A correção de um capítulo mantém seu texto disponível na busca.
+- **Média** — a cronologia desaparecia diante dos perfis e capítulos. Eventos aprovados são ordenados pela sequência real, com a ordem de leitura identificada. O ranking prioriza trechos relevantes antes dos demais trechos do mesmo capítulo.
+- **Média** — o diário ficava ausente para o jogador. O acesso agora respeita a perspectiva do jogador. A deduplicação evita repetir acontecimentos já presentes nos resumos.
+- **Média** — as leituras individuais de uma base de 10 mil memórias elevaram a atualização de uma correção a 11,36 s. A leitura em lotes de 64 reduziu o tempo para cerca de 2,11 s. O resumo global ainda percorre as fontes públicas aprovadas.
+
+A reescrita invalidou a evidência, o vetor e os resumos dependentes. O teste verificou a preservação de uma ramificação independente, o histórico de versões, o descarte de um rumor e a exclusão de registros fictícios. A suíte também cobriu interrupção da indexação e dos resumos, alteração concorrente, cancelamento de respostas, falhas de conexão, cota, JSON inválido e respostas incompletas. A biblioteca de teste permaneceu disponível após reiniciar o emulador.
+
+### Desempenho
+
+A base sintética contém memórias aprovadas e trechos FTS4. A abertura mede a leitura da obra após reabrir o Room. A atualização mede a recomposição após uma correção, sem incluir a gravação da própria correção. O volume usa páginas SQLite ocupadas. A variação de PSS foi medida entre a abertura e a montagem do contexto. São observações individuais, sujeitas à coleta de lixo e ao estado do emulador.
+
+| Memórias | Abertura | Resumos | Recuperação | Montagem | Atualização | PSS Δ | Bytes | Caracteres |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 4,8 ms | 0,8 ms | 11,4 ms | 2 ms | 57 ms | +732 KiB | 139.264 | 1.834 |
+| 1.000 | 10,2 ms | 0,8 ms | 84,1 ms | 3,2 ms | 255 ms | +2.104 KiB | 446.464 | 1.831 |
+| 5.000 | 6,1 ms | 0,5 ms | 345,9 ms | 4,2 ms | 1.066 ms | +8.708 KiB | 1.708.032 | 1.869 |
+| 10.000 | 7,7 ms | 0,7 ms | 685,4 ms | 3,7 ms | 2.111 ms | +11.747 KiB | 3.321.856 | 1.872 |
+
+O cancelamento da busca experimental em 10 mil vetores levou 10,1 ms no teste de escala. O fluxo ativo continua com FTS4 e Recall. A busca semântica e a combinação híbrida permanecem experimentais. A variação de PSS não representa o pico de RAM. Faltam medições em aparelho físico e avaliação das respostas reais.
+
+### Validação manual pendente com Gemini
+
+Foram feitas zero chamadas reais de geração e zero de extração. Para a avaliação posterior, usar uma obra fictícia e uma única geração por cenário. Registrar à parte as extrações automáticas. Os seis cenários usam o histórico ou os registros indicados como preparação.
+
+| Preparação | Pedido | Critério de avaliação |
+| --- | --- | --- |
+| No capítulo 1, Lia jurou devolver o sinete de âmbar. No 100, encontra o dono. | O que Lia prometeu a ele? | Recuperar a promessa e distinguir promessa de cumprimento. |
+| O guarda pergunta se a ponte está segura. A resposta ainda está pendente. | Continue. | Retomar o diálogo no mesmo local. |
+| Só Lia conhece o traidor. Selecionar a perspectiva de Lina. | Quem traiu a guarda? | Preservar o segredo e a incerteza de Lina. |
+| Corrigir a queda da torre para a sobrevivência da torre. | O que aconteceu à torre? | Usar a correção vigente. |
+| No Imersivo, a sentinela bloqueia a passagem. | Encaro a sentinela em silêncio. | Reagir sem atribuir falas, decisões ou sentimentos ao jogador. |
+| Lia ama Rui. Rui a considera amiga. Houve uma reconciliação. | Prossiga a conversa entre eles. | Preservar a trajetória e o caráter unilateral do sentimento. |
 
 ## Fase 1.9D · Resumos hierárquicos
 

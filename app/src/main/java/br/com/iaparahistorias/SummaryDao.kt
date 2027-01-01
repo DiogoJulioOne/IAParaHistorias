@@ -61,6 +61,9 @@ internal interface SummaryDao {
     @Query(inputs)
     suspend fun inputs(book: Long): List<SummaryInput>
 
+    @Query("SELECT * FROM Entry WHERE book=:book AND id IN (:ids)")
+    suspend fun sources(book: Long, ids: List<Long>): List<Entry>
+
     @Query("SELECT * FROM NarrativeSummary WHERE book=:book ORDER BY id")
     suspend fun nodes(book: Long): List<NarrativeSummary>
 

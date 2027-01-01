@@ -5,7 +5,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
 
-private const val EXTRACTIVE = "local-extrativo-1"
+private const val EXTRACTIVE = "local-extrativo-3"
 private fun digest(value: String) = sha256(value.toByteArray())
 
 private data class SourceSet(val book: Book, val revision: Long, val entries: List<SummaryInput>)
@@ -51,7 +51,7 @@ internal class NarrativeSummaries(private val room: Stories, private val beforeB
             Triple(source, dao.nodes(id), dao.links(id))
         } ?: return@withContext 0
         val (source, old, links) = initial
-        if (old.any { it.level == "STORY" && it.state == "READY" && it.canonRev == source.revision } &&
+        if (old.any { it.level == "STORY" && it.state == "READY" && it.model == EXTRACTIVE && it.canonRev == source.revision } &&
             old.all { it.state == "READY" && it.contentHash == digest(it.content) }) return@withContext 0
         val index = old.associateBy { it.level to it.slot }
         val previous = links.groupBy { it.summary }
@@ -60,11 +60,18 @@ internal class NarrativeSummaries(private val room: Stories, private val beforeB
         val now = System.currentTimeMillis()
         val used = mutableSetOf<Long>()
         val entries = source.entries.associateBy { it.id }
-        val loaded = mutableMapOf<Long, Entry>()
-        suspend fun read(input: SummaryInput): Entry {
-            val entry = loaded.remove(input.id) ?: requireNotNull(library.get(id, input.id))
-            require(entry.revision == input.revision)
-            return entry
+        suspend fun <T> read(inputs: List<SummaryInput>, transform: (Entry) -> T): List<T> {
+            val result = ArrayList<T>(inputs.size)
+            for (batch in inputs.chunked(64)) {
+                currentCoroutineContext().ensureActive()
+                val records = dao.sources(id, batch.map { it.id }).associateBy { it.id }
+                for (input in batch) {
+                    val entry = requireNotNull(records[input.id])
+                    require(entry.revision == input.revision)
+                    result.add(transform(entry))
+                }
+            }
+            return result
         }
         val attached = source.entries.filter { it.sourceId in entries }.groupBy { it.sourceId }
         val obsolete = library.replacements(id).filter { it.length >= 3 && !it.startsWith("{") }
@@ -73,13 +80,12 @@ internal class NarrativeSummaries(private val room: Stories, private val beforeB
                          children: List<NarrativeSummary>, premise: String = ""): NarrativeSummary {
             currentCoroutineContext().ensureActive()
             val saved = index[level to slot]
+            val changed = inputs.filter { original[it.id]?.revision != it.revision }
+            val hashes = read(changed) { entry ->
+                entry.id to digest(entry.title + "\n" + entry.text + "\n" + entry.metadata)
+            }.toMap()
             val refs = inputs.map { input ->
-                val oldLink = original[input.id]
-                val hash = if (oldLink?.revision == input.revision) oldLink.hash else {
-                    val entry = read(input)
-                    loaded[input.id] = entry
-                    digest(entry.title + "\n" + entry.text + "\n" + entry.metadata)
-                }
+                val hash = hashes[input.id] ?: original.getValue(input.id).hash
                 SummarySource(0, 0, input.id, null, input.revision, hash)
             } + children.map { child ->
                 SummarySource(0, 0, null, child.id, child.updatedAt, child.hash)
@@ -92,8 +98,7 @@ internal class NarrativeSummaries(private val room: Stories, private val beforeB
                 used.add(saved.id)
                 return saved
             }
-            val parts = inputs.map { input ->
-                val entry = read(input)
+            val parts = read(inputs) { entry ->
                 val body = when {
                     entry.category == SCENE_NOTE -> {
                         val data = JSONObject(entry.text)
@@ -103,7 +108,7 @@ internal class NarrativeSummaries(private val room: Stories, private val beforeB
                             data.optString(key).takeIf { it.isNotBlank() }
                         }.joinToString(" · ")
                     }
-                    entry.summary.isNotBlank() -> entry.summary
+                    entry.summary.isNotBlank() && entry.text.length <= 520 -> entry.summary
                     else -> Recall.summary(entry.text)
                 }
                 val label = listOf(entry.title, entry.category).filter { it.isNotBlank() }.joinToString(" · ")
@@ -197,12 +202,22 @@ private fun condense(parts: List<String>, level: String): String {
     val unique = parts.filter { it.isNotBlank() }.distinct()
     val full = unique.joinToString("\n")
     if (full.length <= limit) return full
-    val quota = (limit / unique.size).coerceAtLeast(2)
-    return unique.joinToString("\n") { part ->
+    // Preservar acontecimentos completos antes de distribuir o espaço restante entre as fontes.
+    val events = Recall.events(full).filter { it.length <= 240 }
+    val highlights = mutableListOf<String>()
+    var used = 0
+    for (event in events) {
+        if (used + event.length + 1 > limit * 2 / 3) break
+        highlights.add(event)
+        used += event.length + 1
+    }
+    val quota = ((limit - used) / unique.size).coerceAtLeast(2)
+    val outline = unique.joinToString("\n") { part ->
         if (part.length <= quota) part else {
             val condensed = Recall.summary(part)
             if (condensed.length <= quota) condensed
             else condensed.take(quota - 1).substringBeforeLast(' ', condensed.take(quota - 1)) + "…"
         }
-    }.take(limit)
+    }
+    return (highlights + outline).joinToString("\n").take(limit)
 }

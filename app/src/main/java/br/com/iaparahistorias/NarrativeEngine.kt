@@ -127,7 +127,23 @@ object ContextAssembler {
             .map { it.owner }.distinct().take(2).toSet()
         val emitted = mutableSetOf<Long>()
         val included = mutableSetOf<String>()
-        for (hit in (priority + hits).distinctBy { it.owner to it.body }) {
+        val timeline = hits.filter { it.kind == TIMELINE && it.status in facts }
+            .sortedWith(compareBy({ it.number }, { it.owner }))
+        val ordered = (priority + timeline + hits).distinctBy { it.owner to it.body }
+        val root = summaries.firstOrNull { it.level == "STORY" }
+        val reserve = minOf(1200, size / 8)
+        val deferred = ordered.filter { it.kind in listOf(CHAPTER, SCENE) && it.owner !in snapshot.direct &&
+            it.status != "Corrigida" && it.owner !in recent }.toSet()
+        var inserted = false
+        for (hit in ordered) {
+            if (!inserted && hit in deferred && root != null) {
+                inserted = true
+                val events = Recall.events(root.content).filter { it !in result && it !in history }
+                if (events.isNotEmpty()) {
+                    val text = events.joinToString(" ")
+                    add("Resumo derivado · História: $text", minOf(ceiling, result.length + reserve))
+                }
+            }
             val node = when (hit.kind) {
                 CHAPTER -> chapters[hit.owner]
                 SCENE -> scenes[hit.owner]
@@ -135,8 +151,13 @@ object ContextAssembler {
             }
             if (node != null && hit.owner !in snapshot.direct && hit.owner !in recent &&
                 hit.status != "Corrigida" && node.content.length < hit.body.length) {
-                if (emitted.add(hit.owner) && included.add(node.content))
-                    add("Resumo derivado · ${hit.kind} #${hit.owner}: ${node.content}", ceiling)
+                if (emitted.add(hit.owner) && included.add(node.content)) {
+                    val lines = node.content.lines().filter { line ->
+                        line !in result && line !in history && Recall.events(line).none { it in result || it in history }
+                    }
+                    if (lines.isNotEmpty()) add("Resumo derivado · ${hit.kind} #${hit.owner}: " +
+                        lines.joinToString(" "), ceiling)
+                }
                 continue
             }
             if (hit.owner in emitted) continue
@@ -148,9 +169,9 @@ object ContextAssembler {
             val body = if (hit.status == "Corrigida") hit.body else snapshot.current(hit.body)
             add("$label #${hit.owner} [${record.layer().label} · ${hit.category} · ${hit.status}$owner] $details $body", ceiling)
         }
-        if (summaries.isNotEmpty()) {
+        if (summaries.isNotEmpty() && !inserted) {
             // Os dados da cena, as fontes recuperadas e o histórico conservam seus limites.
-            val remaining = minOf(ceiling, result.length + minOf(1200, size / 8))
+            val remaining = minOf(ceiling, result.length + reserve)
             val present = hits.map { it.owner }.toSet() + (active?.id ?: 0L)
             val candidates = summaries.filter { it.level == "ARC" || it.level == "STORY" ||
                 (it.level == "CHAPTER" && it.slot > 0 && it.slot !in present) }

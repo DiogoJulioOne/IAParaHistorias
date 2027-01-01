@@ -1,4 +1,4 @@
-# IAParaHistorias 3.3.0
+# IAParaHistorias 3.3.1
 
 O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona por HTTPS diretamente com o Gemini. A biblioteca, as memórias e os capítulos ficam no celular. O computador só é necessário para desenvolver ou compilar o app.
 
@@ -30,7 +30,7 @@ O Room mantém as quatro camadas de memória, os vínculos entre entidades, o hi
 
 A recuperação do chat combina FTS4 e vetores esparsos de conceitos com um vocabulário local de sinônimos e relações. O aplicativo gera resumos locais de cenas, capítulos, arcos e da história em segundo plano para a obra em uso. O Room registra as fontes e suas revisões. Quando uma fonte muda, o chat usa o contexto original até a atualização dos resumos afetados. Os capítulos e as memórias aprovadas continuam sendo as fontes de referência. A detecção de possíveis contradições compara registros oficiais com o mesmo título, categoria e destinatário. A compreensão de paráfrases depende do vocabulário e das relações cadastradas.
 
-Os resumos aproveitam trechos e fatos públicos aprovados, sem chamadas adicionais ao Gemini. A recuperação mantém o trecho ativo, as informações da cena e os resultados textuais específicos. A avaliação e as limitações estão em [PROJECT_STATUS.md](PROJECT_STATUS.md).
+Os resumos aproveitam trechos e fatos públicos aprovados, sem chamadas adicionais ao Gemini. A correção de capítulos antigos conserva a cena ativa. A cronologia distingue a ordem dos acontecimentos da ordem de leitura. O diário e os pertences ficam disponíveis na perspectiva do jogador. A recuperação mantém o trecho ativo, as informações da cena e os resultados textuais específicos. A [validação com histórias fictícias de até 200 capítulos](PROJECT_STATUS.md) inclui os resultados, as limitações e seis cenários para avaliação manual com o Gemini.
 
 A busca semântica local é um componente experimental separado do chat. O Room 7 mantém vetores de 64 dimensões gerados por `pt19-int8-v1` e seus vínculos com os trechos. O índice é atualizado em segundo plano. A consulta só considera trechos já indexados e válidos para a história e a perspectiva solicitadas. O modelo funciona offline e usa a [licença MIT](app/src/main/assets/pt19-LICENSE.txt).
 

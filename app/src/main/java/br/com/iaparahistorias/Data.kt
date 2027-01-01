@@ -206,14 +206,15 @@ abstract class Library {
         val narrative = item.kind == CHAPTER || item.kind == SCENE
         val canonical = after?.status in facts || (before?.status in facts && (!narrative || after == null))
         val working = narrative || !canonical
-        val active = if (narrative && after != null && after.status != DISCARDED) after.id
+        val active = if (narrative && after != null && after.isCurrent() &&
+            (before == null || current.activeChapterId == item.id)) after.id
             else if (current.activeChapterId == item.id) fallback(item.book)?.id else current.activeChapterId
         val base = if (active != current.activeChapterId || current.sourceId == item.id ||
-            (narrative && before?.text != after?.text)) current.reset() else current
+            (narrative && active == item.id && before?.text != after?.text)) current.reset() else current
         val revised = if (after?.category == SCENE_NOTE && after.status in facts)
             base.withDetails(org.json.JSONObject(after.text), after) else base
         updateState(revised.copy(activeChapterId = active,
-            sceneIndex = if (active == current.activeChapterId && !narrative) current.sceneIndex
+            sceneIndex = if (active == current.activeChapterId && (!narrative || item.id != active)) current.sceneIndex
                 else if (after?.kind == SCENE) after.number else 0,
             canonRev = current.canonRev + if (canonical) 1 else 0,
             workingRev = current.workingRev + if (working) 1 else 0,
@@ -423,9 +424,9 @@ abstract class Library {
 
     @Query("""SELECT kind,title,status,category,number,Passage.body,owner,audience,origin,metadata
         FROM Passage JOIN Entry ON Entry.id=owner WHERE book=:book AND status NOT IN ('Descartada','Revisar origem')
-        AND (kind!='Capítulos' OR status='Oficial') AND kind NOT IN ('Versão','Conversa')
+        AND (kind!='Capítulos' OR status IN ('Oficial','Corrigida')) AND kind NOT IN ('Versão','Conversa')
         AND (kind!='Capítulos' OR owner IN (:owners) OR owner IN
-            (SELECT id FROM Entry WHERE book=:book AND kind='Capítulos' AND status='Oficial' ORDER BY id DESC LIMIT 20))
+            (SELECT id FROM Entry WHERE book=:book AND kind='Capítulos' AND status IN ('Oficial','Corrigida') ORDER BY id DESC LIMIT 20))
         AND category!='Desconhece' AND (:viewer='' OR audience IN (:viewer,'Público') OR kind='Personagens' OR metadata!='')
         ORDER BY Entry.id DESC,Passage.rowid DESC""")
     protected abstract suspend fun passages(book: Long, viewer: String, owners: List<Long>): List<Hit>
@@ -468,7 +469,7 @@ abstract class Library {
         val valid = if (hybrid) currentSources(id).toHashSet() else null
         val hits = passages(book.id, perspective, owners.toList()).filter {
             it.owner != active?.id && (valid == null || it.owner in valid && it.audience != PRIVATE) &&
-                (visibility.allows(it) || hybrid && viewer == PLAYER_ONLY && it.audience == PLAYER_ONLY &&
+                (visibility.allows(it) || viewer == PLAYER_ONLY && it.audience == PLAYER_ONLY &&
                     it.kind in listOf(PLAYER, DIARY, ITEMS))
         }
         val player = if (book.mode == IMMERSIVE && (!hybrid || viewer == PLAYER_ONLY))
@@ -480,13 +481,18 @@ abstract class Library {
             .distinctBy { it.owner }.take(20)
         val important = hits.filter { it.status == "Corrigida" || it.kind == RULES ||
             it.kind == KNOWLEDGE || it.kind == CHARACTER }.distinctBy { it.owner }
-        val selected = (hits.filter { it.owner in owners } + ranked).distinct().sortedByDescending { it.status in facts }
+        val matching = hits.filter { it.owner in owners }
+        val selected = (if (hybrid) matching + ranked else ranked + matching)
+            .distinct().sortedByDescending { it.status in facts }
         val foundations = hits.filter { it.kind in listOf(WORLD, RULES, ORGANIZATION, LOCATIONS, CHARACTER) ||
             it.status == "Corrigida" }.distinctBy { it.owner }
         val corrected = foundations.filter { it.status == "Corrigida" }
         val keyFacts = foundations.filter { it.status in facts && it.kind in listOf(WORLD, RULES) }
         val ongoing = hits.filter { it.kind in listOf(PLAN, ARCS, LINKS, PENDING) }
-        val memory = (player + corrected + keyFacts + selected + foundations + important + ongoing + recent).distinct().take(96)
+        val timeline = hits.filter { it.kind == TIMELINE && it.status in facts }
+            .distinctBy { it.owner }.sortedWith(compareBy({ it.number }, { it.owner }))
+        val memory = (player + corrected + keyFacts + selected + foundations + important + ongoing + timeline + recent)
+            .distinct().take(96)
         val history = dialogue(book.id).filter { it.visibleTo(perspective) ||
             (it.category == OPENING && it.audience == PUBLIC) }.reversed()
         val obsolete = replacements(id).filter { it.length >= 3 && !it.startsWith("{") }.distinct()
