@@ -31,10 +31,34 @@ data class IndexedPassage(val body: String, val embedding: Long)
 internal data class IndexItem(val passage: Long, val book: Long, val revision: Long, val body: String)
 internal data class IndexedItem(val input: IndexItem, val vector: Embedding)
 
-private const val eligible = """
-    FROM Passage p JOIN Entry e ON e.id=p.owner
-    WHERE e.kind NOT IN ('Conversa','Versão') AND e.status NOT IN ('Descartada','Revisar origem')
+internal data class SearchRow(
+    val passage: Long, val revision: Long, val embedding: Long, val hash: String,
+    val vector: ByteArray?, @Embedded val hit: Hit
+)
+
+private const val validEntry = """
+    e.kind NOT IN ('Conversa','Versão') AND e.status NOT IN ('Descartada','Revisar origem')
     AND e.category!='Desconhece' AND trim(e.text)!=''
+"""
+private const val eligible = " FROM Passage p JOIN Entry e ON e.id=p.owner WHERE " + validEntry
+
+private const val readySources = """
+    FROM Embedding v JOIN EmbeddingSource s ON s.embedding=v.id
+    JOIN Passage p ON p.rowid=s.passage JOIN Entry e ON e.id=p.owner
+    WHERE v.book=:book AND e.book=:book AND s.revision=e.revision AND v.state='READY'
+    AND v.model=:model AND v.version=:version AND v.dimension=:dimension
+    AND """ + validEntry
+
+private const val searchable = readySources + """
+    AND (e.sourceId=0 OR EXISTS (SELECT 1 FROM Entry src
+        WHERE src.id=e.sourceId AND src.book=e.book AND src.revision=e.sourceRevision
+        AND src.status NOT IN ('Descartada','Revisar origem') AND src.category!='Desconhece'
+        AND (src.audience='Público' OR src.audience=e.audience)))
+"""
+
+private const val searchColumns = """
+    SELECT p.rowid AS passage, e.revision, v.id AS embedding, v.hash, v.vector,
+        e.kind,e.title,e.status,e.category,e.number,p.owner,e.audience,e.origin,e.metadata,
 """
 
 private const val missing = """
@@ -70,13 +94,17 @@ internal abstract class EmbeddingDao {
         (SELECT 1 FROM EmbeddingSource WHERE embedding=Embedding.id)""")
     protected abstract suspend fun removeOrphans(book: Long)
 
-    @Query("""SELECT v.* FROM Embedding v JOIN EmbeddingSource s ON s.embedding=v.id
-        JOIN Passage p ON p.rowid=s.passage JOIN Entry e ON e.id=p.owner
-        WHERE v.book=:book AND e.book=:book AND s.revision=e.revision AND v.state='READY'
-        AND v.model=:model AND v.version=:version AND v.dimension=:dimension
-        AND e.status NOT IN ('Descartada','Revisar origem') AND e.category!='Desconhece'
-        AND p.rowid=:passage""")
+    @Query("SELECT v.* " + readySources + " AND p.rowid=:passage")
     abstract suspend fun ready(book: Long, passage: Long, model: String, version: String, dimension: Int): Embedding?
+
+    @Query(searchColumns + "'' AS body " + searchable +
+        " AND p.rowid>:after ORDER BY p.rowid LIMIT 128")
+    abstract suspend fun searchBatch(book: Long, model: String, version: String, dimension: Int,
+                                     after: Long): List<SearchRow>
+
+    @Query(searchColumns + "p.body " + searchable + " AND p.rowid IN (:passages)")
+    abstract suspend fun searchSources(book: Long, model: String, version: String, dimension: Int,
+                                       passages: List<Long>): List<SearchRow>
 
     @Transaction
     open suspend fun commit(book: Long, batch: List<IndexedItem>) {

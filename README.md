@@ -1,4 +1,4 @@
-# IAParaHistorias 3.1.3
+# IAParaHistorias 3.2.1
 
 O aplicativo Android usa Kotlin, Views/XML e Room. A geração de texto funciona por HTTPS diretamente com o Gemini. A biblioteca, as memórias e os capítulos ficam no celular. O computador só é necessário para desenvolver ou compilar o app.
 
@@ -28,7 +28,11 @@ As respostas são sugestões. A aprovação e a aplicação de texto ao rascunho
 
 O Room mantém as quatro camadas de memória, os vínculos entre entidades, o histórico de correções e o estado da cena. A extração usa o modelo de memória selecionado após a conclusão de turnos relevantes.
 
-A recuperação combina FTS4 e vetores esparsos de conceitos com um vocabulário local de sinônimos e relações. O sistema usa resumos extrativos de capítulos, cenas e arcos. A detecção de possíveis contradições compara registros oficiais com o mesmo título, categoria e destinatário. A compreensão de paráfrases depende do vocabulário e das relações cadastradas.
+A recuperação do chat combina FTS4 e vetores esparsos de conceitos com um vocabulário local de sinônimos e relações. O sistema usa resumos extrativos de capítulos, cenas e arcos. A detecção de possíveis contradições compara registros oficiais com o mesmo título, categoria e destinatário. A compreensão de paráfrases depende do vocabulário e das relações cadastradas.
+
+A busca semântica local é um componente experimental separado do chat. O Room 6 mantém vetores de 64 dimensões gerados por `pt19-int8-v1` e seus vínculos com os trechos. O índice é atualizado em segundo plano. A consulta só considera trechos já indexados e válidos para a história e a perspectiva solicitadas. O modelo funciona offline e usa a [licença MIT](app/src/main/assets/pt19-LICENSE.txt).
+
+A avaliação em português encontrou a memória esperada entre os cinco primeiros resultados em 7 de 24 consultas. O fluxo atual do chat atingiu 13 de 24. Os resultados e as limitações estão em [PROJECT_STATUS.md](PROJECT_STATUS.md).
 
 Configurações → Dados e armazenamento permite exportar um JSON com histórias, registros e imagens. A importação adiciona cópias à biblioteca. O JSON inclui conteúdo privado em texto legível. Desinstalar o app apaga o banco local e as imagens.
 
@@ -39,7 +43,7 @@ O aplicativo consulta as releases públicas do GitHub ao abrir e em segundo plan
 ## Compilação e testes Android
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:connectedDebugAndroidTest
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :app:assembleRelease :app:connectedDebugAndroidTest
 ```
 
 [Gemini 3.8 Flash](https://aistudio.google.com/docs/models/gemini-3.8-flash#pricing) · [Gemini 3.6 Flash](https://aistudio.google.com/docs/models/gemini-3.6-flash#pricing)

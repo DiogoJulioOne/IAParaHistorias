@@ -66,6 +66,29 @@ data class Hit(val kind: String, val title: String, val status: String, val cate
                val number: Int, val body: String, val owner: Long, val audience: String, val origin: String,
                val metadata: String = "")
 
+internal class MemoryVisibility(private val identities: Identities, private val viewer: String,
+                                private val opening: Boolean = false,
+                                private val person: Entry? = identities.resolve(viewer)) {
+    val perspective = person?.title ?: viewer
+
+    fun allows(hit: Hit): Boolean = with(hit) {
+        val meta = if (metadata.isBlank()) null else org.json.JSONObject(metadata)
+        val subject = meta?.optLong("subject") ?: 0L
+        when {
+            kind == KNOWLEDGE && subject != 0L -> viewer.isBlank() || person?.id == subject ||
+                (viewer == PLAYER_ONLY && identities.byId(subject)?.kind == PLAYER)
+            kind == KNOWLEDGE -> viewer.isBlank() || (audience == perspective && perspective != PUBLIC)
+            category == "Segredos" && audience == PUBLIC -> viewer.isBlank()
+            kind == CHARACTER -> viewer.isBlank() || owner == person?.id ||
+                (audience == PUBLIC && (opening || status in facts))
+            viewer.isBlank() -> true
+            kind in listOf(PLAYER, DIARY, ITEMS) -> false
+            audience == PUBLIC -> true
+            else -> audience == perspective
+        }
+    }
+}
+
 @Dao
 abstract class Library {
     @Query("SELECT * FROM Book ORDER BY updated DESC")
@@ -286,8 +309,9 @@ abstract class Library {
     }
 
     @Query("""SELECT v.text FROM Entry e JOIN Entry v ON e.id=v.parent AND v.book=e.book
-        WHERE e.book=:book AND e.status='Corrigida' AND v.kind='Versão' AND v.text!='' AND v.text!=e.text""")
-    protected abstract suspend fun replacements(book: Long): List<String>
+        WHERE e.book=:book AND e.status='Corrigida' AND v.kind='Versão' AND v.text!='' AND v.text!=e.text
+        AND length(v.text)<=:maxLength""")
+    internal abstract suspend fun replacements(book: Long, maxLength: Int = Int.MAX_VALUE): List<String>
 
     private suspend fun reviewDependents(previous: Entry, after: Entry?) {
         for (item in dependents(previous.book, previous.id)) {
@@ -398,29 +422,15 @@ abstract class Library {
             it.kind in listOf(CHAPTER, SCENE) && it.visibleTo(viewer) && it.status != DISCARDED && it.text.isNotBlank()
         } ?: fallback(id)?.takeIf { it.visibleTo(viewer) }
         val identities = Identities(entities(id))
-        val person = identities.resolve(viewer)
-        val perspective = person?.title ?: viewer
+        val visibility = MemoryVisibility(identities, viewer, opening)
+        val perspective = visibility.perspective
         val scene = if (viewer.isBlank() || state.audience in listOf("", PUBLIC, perspective)) state else state.reset()
         val query = "$prompt ${identities.aliases(prompt)} ${scene.location} ${scene.immediateGoal} ${scene.lastEvent}"
         val terms = Recall.searchTerms(query).take(32)
         val owners = if (terms.isEmpty()) emptySet() else lexical(book.id,
             terms.joinToString(" OR ") { "\"$it\"" }).toSet()
-        val hits = passages(book.id, perspective, owners.toList()).filter { hit ->
-            if (hit.owner == active?.id) return@filter false
-            val meta = if (hit.metadata.isBlank()) null else org.json.JSONObject(hit.metadata)
-            val subject = meta?.optLong("subject") ?: 0L
-            when {
-                hit.kind == KNOWLEDGE && subject != 0L -> viewer.isBlank() || person?.id == subject ||
-                    (viewer == PLAYER_ONLY && identities.byId(subject)?.kind == PLAYER)
-                hit.kind == KNOWLEDGE -> viewer.isBlank() || (hit.audience == perspective && perspective != PUBLIC)
-                hit.category == "Segredos" && hit.audience == PUBLIC -> viewer.isBlank()
-                hit.kind == CHARACTER -> viewer.isBlank() || hit.owner == person?.id ||
-                    (hit.audience == PUBLIC && (opening || hit.status in facts))
-                viewer.isBlank() -> true
-                hit.kind in listOf(PLAYER, DIARY, ITEMS) -> false
-                hit.audience == PUBLIC -> true
-                else -> hit.audience == perspective
-            }
+        val hits = passages(book.id, perspective, owners.toList()).filter {
+            it.owner != active?.id && visibility.allows(it)
         }
         val player = if (book.mode == IMMERSIVE) playerPassages(id) else emptyList()
 

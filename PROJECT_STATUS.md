@@ -1,10 +1,33 @@
-# IAParaHistorias 3.1.3 · Arquitetura Android
+# IAParaHistorias 3.2.1 · Arquitetura Android
 
-Versão 3.1.3, código 17, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
+Versão 3.2.1, código 19, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
 
 A limpeza removeu o servidor legado, seus adaptadores, contratos e testes exclusivos. A versão anterior está disponível no histórico Git em `v3.1.2`. O GitHub Actions mantém o cálculo da versão, os testes Android, a assinatura e a publicação do APK com checksum. O atualizador consulta as releases públicas sem exigir conta.
 
-A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O banco continua na versão 5.
+A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O Room usa o esquema 6, introduzido na versão 3.2.0.
+
+## Fase 1.9B · Busca semântica local
+
+`SemanticMemorySearch` recebe a história, a consulta, o limite de resultados e filtros opcionais de perspectiva, seção, categoria, fatos e similaridade. O padrão é a perspectiva pública, cinco resultados e nenhum corte de similaridade. O chat continua usando o fluxo de recuperação existente com FTS4 e Recall.
+
+O modelo local `pt19-int8-v1` gera o vetor da consulta. A busca lê lotes de 128 registros compatíveis de `Embedding` e `EmbeddingSource`, calcula o cosseno e mantém até 100 resultados. Referências ao mesmo vetor são deduplicadas. Empates priorizam correções e depois o identificador do trecho. A consulta é cancelável e não altera o cânone.
+
+Antes de devolver os textos, o motor confirma novamente a história, a visibilidade, a revisão, o vínculo com a fonte, o vetor e o hash. A busca preserva o estado original de cada registro. Vetores vazios, descartes, revisões obsoletas e fontes em revisão ficam fora dos resultados.
+
+### Avaliação reproduzível
+
+`SemanticQualityTest` usa 48 memórias fictícias, 24 perguntas com uma resposta esperada e seis sem resposta. O MRR considera a posição da primeira resposta correta na lista completa. A comparação usa `Library.candidates`, que inclui o FTS4, o vocabulário de sinônimos, as prioridades e as memórias recentes.
+
+| Recuperação | Recall@5 | Recall@10 | MRR | Consultas sem resposta com resultados |
+| --- | ---: | ---: | ---: | ---: |
+| Semântica local | 7/24 | 14/24 | 0,195 | 6/6 |
+| FTS4 e Recall | 13/24 | 15/24 | 0,270 | 6/6 |
+| Semântica com corte de 0,50 | 1/24 | 3/24 | 0,028 | 5/6 |
+| Semântica com corte de 0,70 | 0/24 | 0/24 | 0 | 0/6 |
+
+A pergunta sobre o templo submerso recuperou a enchente do santuário em primeiro lugar. A memória sobre o pai de Aldren ficou em décimo. O segredo sobre a origem da princesa ficou em 42º. O vocabulário reduzido e a média das subpalavras podem dificultar a distinção entre nomes próximos, negações e relações causais. Os resultados justificam manter o mecanismo separado do chat. Nenhum dos limites testados apresentou equilíbrio satisfatório entre cobertura e falsos positivos.
+
+`SemanticScaleTest` usa uma consulta real e vetores sintéticos. Em um emulador Android 15 sem rede, a média de cinco consultas após aquecimento foi de 53, 66, 329 e 888 ms para 100, 1.000, 5.000 e 10.000 memórias. O cancelamento após o primeiro lote levou cerca de 12 ms na base maior. A variação do PSS entre medições não estima o pico de RAM. Faltam medições em aparelho físico.
 
 ## Histórico de versões
 
