@@ -12,7 +12,7 @@ object ContinuityManager {
         val command = Normalizer.normalize(message.lowercase(), Normalizer.Form.NFD)
             .replace(Regex("\\p{M}"), "").replace(Regex("[^a-z]+"), " ").trim()
         return when (command) {
-            "continue", "pode seguir", "escreva mais", "continue de onde paramos",
+            "continue", "continua", "pode seguir", "escreva mais", "continue de onde paramos",
             "faca ele responder", "faca ela responder", "prossiga", "continue a cena" -> IntentKind.CONTINUE
             "proximo capitulo", "escreva o proximo capitulo", "novo capitulo" -> IntentKind.NEXT_CHAPTER
             else -> IntentKind.NORMAL
@@ -120,7 +120,26 @@ object ContextAssembler {
         val hits = snapshot.memory.filter { it.status != DISCARDED && it.category != "Desconhece" }
         val priority = hits.filter { it.kind in listOf(WORLD, RULES, PLAYER, CHARACTER, ORGANIZATION, LINKS, PENDING, PLAN, ARCS, KNOWLEDGE) || it.status == "Corrigida" }
             .distinctBy { it.owner }
+        val summaries = snapshot.summaries
+        val chapters = summaries.filter { it.level == "CHAPTER" }.associateBy { it.slot }
+        val scenes = summaries.filter { it.level == "SCENE" }.associateBy { it.slot }
+        val recent = hits.filter { it.kind == CHAPTER || it.kind == SCENE }
+            .map { it.owner }.distinct().take(2).toSet()
+        val emitted = mutableSetOf<Long>()
+        val included = mutableSetOf<String>()
         for (hit in (priority + hits).distinctBy { it.owner to it.body }) {
+            val node = when (hit.kind) {
+                CHAPTER -> chapters[hit.owner]
+                SCENE -> scenes[hit.owner]
+                else -> null
+            }
+            if (node != null && hit.owner !in snapshot.direct && hit.owner !in recent &&
+                hit.status != "Corrigida" && node.content.length < hit.body.length) {
+                if (emitted.add(hit.owner) && included.add(node.content))
+                    add("Resumo derivado · ${hit.kind} #${hit.owner}: ${node.content}", ceiling)
+                continue
+            }
+            if (hit.owner in emitted) continue
             val record = Entry(book = book.id, kind = hit.kind, title = hit.title, metadata = hit.metadata,
                 number = hit.number, category = hit.category, status = hit.status)
             val label = if (record.future()) "Plano futuro" else hit.kind
@@ -128,6 +147,24 @@ object ContextAssembler {
             val details = record.contextDetails()
             val body = if (hit.status == "Corrigida") hit.body else snapshot.current(hit.body)
             add("$label #${hit.owner} [${record.layer().label} · ${hit.category} · ${hit.status}$owner] $details $body", ceiling)
+        }
+        if (summaries.isNotEmpty()) {
+            // Os dados da cena, as fontes recuperadas e o histórico conservam seus limites.
+            val remaining = minOf(ceiling, result.length + minOf(1200, size / 8))
+            val present = hits.map { it.owner }.toSet() + (active?.id ?: 0L)
+            val candidates = summaries.filter { it.level == "ARC" || it.level == "STORY" ||
+                (it.level == "CHAPTER" && it.slot > 0 && it.slot !in present) }
+            val chosen = candidates.sortedByDescending { it.level == "STORY" }.take(2)
+            for (node in chosen) {
+                val excerpts = node.content.lines().filter { line ->
+                    val quote = line.substringBefore("…").trim()
+                    quote.length >= 12 && quote !in result && quote !in history && included.add(quote)
+                }
+                if (excerpts.isNotEmpty()) {
+                    val level = if (node.level == "ARC") "Arco" else if (node.level == "STORY") "História" else "Capítulo"
+                    add("Resumo derivado · $level: " + excerpts.joinToString(" "), remaining)
+                }
+            }
         }
         add(history, size)
         return result.toString()

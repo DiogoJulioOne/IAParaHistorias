@@ -221,6 +221,7 @@ class MainActivity : ComponentActivity() {
         if (next != null) home = false
         if (book != null && next?.id != book?.id) perspective = ""
         book = next
+        vm.activeBook.value = next?.id
         prompt.setText(draft[next?.id].orEmpty())
         section = tab
         collection?.cancel()

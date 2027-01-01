@@ -17,15 +17,19 @@ internal data class GenerationTiming(
 
 class Studio internal constructor(app: Application, val db: Library, provider: AIProvider) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db")
-        .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration).build())
+        .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration, summaryMigration).build())
 
     private constructor(app: Application, room: Stories) :
         this(app, room.library(), GeminiProvider(ApiKeyStore(app)::read)) {
         viewModelScope.launch(Dispatchers.IO) {
             EmbeddingIndexer(room.embeddings(), LocalEmbeddings(app.assets)).observe(running)
         }
+        viewModelScope.launch(Dispatchers.IO) {
+            NarrativeSummaries(room).observe(activeBook, running)
+        }
     }
 
+    internal val activeBook = MutableStateFlow<Long?>(null)
     private val engine = NarrativeEngine(provider)
     private val extractor = MemoryExtractor(provider)
     private val extraction = Mutex()
@@ -125,6 +129,7 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
     fun ask(book: Book, prompt: String, mode: String, words: Int, source: String = "",
             target: Long = 0, start: Int = 0, end: Int = 0, original: String = "", viewer: String = "", initial: Boolean = false) {
         if ((running.value && !initial) || prompt.isBlank()) return
+        activeBook.value = book.id
         val id = java.util.UUID.randomUUID().toString()
         activeId = id
         generatingBook = book.id

@@ -23,7 +23,7 @@ class NarrativeTest {
     private val db get() = room.library()
 
     @Before fun start() {
-        room = Room.databaseBuilder(app, Stories::class.java, path).addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration).build()
+        room = Room.databaseBuilder(app, Stories::class.java, path).addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration, summaryMigration).build()
     }
 
     @After fun finish() {

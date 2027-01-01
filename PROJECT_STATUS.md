@@ -1,10 +1,35 @@
-# IAParaHistorias 3.2.2 · Arquitetura Android
+# IAParaHistorias 3.3.0 · Arquitetura Android
 
-Versão 3.2.2, código 20, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
+Versão 3.3.0, código 21, pacote `br.com.iaparahistorias`. O aplicativo usa Kotlin, Room, SQLite, FTS4 e Android Keystore. A geração e a extração de memória usam a API do Gemini por HTTPS diretamente no Android.
 
 A limpeza removeu o servidor legado, seus adaptadores, contratos e testes exclusivos. A versão anterior está disponível no histórico Git em `v3.1.2`. O GitHub Actions mantém o cálculo da versão, os testes Android, a assinatura e a publicação do APK com checksum. O atualizador consulta as releases públicas sem exigir conta.
 
-A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O Room usa o esquema 6, introduzido na versão 3.2.0.
+A chave do Gemini fica em **Conectar Gemini** na tela inicial. Os modelos de escrita e memória são escolhidos em **Configurações**. O Room usa o esquema 7. A migração 6 → 7 cria as tabelas de resumos e preserva as demais estruturas.
+
+## Fase 1.9D · Resumos hierárquicos
+
+`NarrativeSummaries` gera resumos extrativos locais com base nos trechos de `Entry.summary`, nos fatos aprovados e nas notas estruturadas de cena. O processamento acompanha a obra aberta, agrupa alterações por 350 ms, pausa durante a geração de texto e grava lotes de até oito resumos. O modelo configurado para memória continua responsável pela extração habitual. A hierarquia faz zero chamadas adicionais ao Gemini.
+
+O nível de cena usa cenas aprovadas ou o trecho do capítulo quando faltam cenas vinculadas. O capítulo reúne as cenas e os fatos associados. O arco usa vínculos explícitos por `parent` ou grupos internos de até cinco capítulos. Cenas avulsas recebem agrupamentos internos. A história combina a premissa, as memórias públicas aprovadas e os arcos. A organização da biblioteca permanece intacta.
+
+`NarrativeSummary` registra obra, nível, identificador, conteúdo, hashes, revisão do cânone, estado, método e datas. `SummarySource` vincula cada resumo aos registros originais e aos filhos, em ordem, com revisão e hash. Alterações invalidam a fonte e os ancestrais. A raiz só fica disponível após a validação das fontes. O sistema reutiliza os ramos válidos e retoma lotes interrompidos. A exclusão da obra remove os dados derivados.
+
+O chat mantém o FTS4 e o Recall. A recuperação protege o trecho ativo, a cena, as prioridades, o histórico e as fontes com correspondência direta. Resumos curtos podem condensar trechos antigos. A visão geral e um arco podem ocupar até 1.200 caracteres do espaço restante, limitados a um oitavo do orçamento. Continue, Continua e Prossiga usam as mesmas regras de continuidade.
+
+As fontes dos resumos são públicas e aprovadas. Conhecimento individual, segredos classificados, planos futuros, rascunhos e sugestões ficam fora da hierarquia. Perspectivas de NPCs usam o fluxo original. No modo Imersivo, o resumo de notas estruturadas omite ações e falas do jogador. O estado atual da cena continua separado. A ausência de uma raiz válida mantém o contexto original. Inconsistências detectáveis por hash ou texto substituído sinalizam revisão.
+
+### Avaliação controlada
+
+`NarrativeSummariesTest` usou uma história fictícia crescente no emulador Android 15 sem rede. Cada etapa mediu o contexto de Continue com limite de 16 mil caracteres, antes e depois do processamento. A leitura mede uma consulta dos resumos no Room. Os bytes representam o texto UTF-8 dos resumos, seus campos textuais e os hashes das fontes, sem índices, colunas numéricas ou páginas SQLite.
+
+| Capítulos | Antes | Depois | Resumos | Bytes | Leitura | Recalculados por correção |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 3.678 | 3.475 | 23 | 8.198 | 1,22 ms | 4 |
+| 25 | 5.150 | 4.802 | 56 | 20.392 | 1,94 ms | 4 |
+| 50 | 5.162 | 4.923 | 111 | 38.053 | 3,23 ms | 4 |
+| 100 | 5.167 | 5.466 | 221 | 75.915 | 4,80 ms | 4 |
+
+A promessa do primeiro capítulo e o trecho ativo apareceram nos quatro contextos finais. A correção do primeiro capítulo recalculou sua cena, o capítulo, o arco e a história. Nova execução sem alterações gerou zero resumos. O caso de 100 capítulos adicionou 299 caracteres. A extração local pode omitir detalhes intermediários e a redução de caracteres varia com as fontes. Estas medições não representam consumo de tokens, desempenho em aparelho físico ou qualidade das respostas do Gemini real.
 
 ## Fase 1.9C · Recuperação híbrida experimental
 

@@ -20,7 +20,7 @@ class ContinuityTest {
 
     @Before fun open() {
         room = Room.databaseBuilder(app, Stories::class.java, path)
-            .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration).build()
+            .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration, summaryMigration).build()
     }
 
     @After fun close() {
@@ -143,6 +143,7 @@ class ContinuityTest {
         assertTrue(ContextAssembler.assemble(context, 16000, "", "").contains("Vento na estação"))
     }
 
+    @Test fun migrateFromVersionSix() = migrationFrom(6)
     @Test fun migrateFromVersionFive() = migrationFrom(5)
     @Test fun migrateFromVersionFour() = migrationFrom(4)
     @Test fun migrateFromVersionThree() = migrationFrom(3)

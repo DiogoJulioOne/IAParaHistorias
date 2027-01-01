@@ -121,6 +121,24 @@ abstract class Library {
         invalidateSuggestions(state.storyId)
     }
 
+    @Query("""UPDATE NarrativeSummary SET state='STALE' WHERE book=:book AND state='READY'
+        AND (level='STORY' OR id IN (
+            WITH RECURSIVE affected(id) AS (
+                SELECT summary FROM SummarySource WHERE entryId=:source
+                UNION SELECT s.summary FROM SummarySource s JOIN affected a ON s.childId=a.id
+            ) SELECT id FROM affected
+        ))""")
+    protected abstract suspend fun invalidateSummaries(book: Long, source: Long)
+
+    @Query("""SELECT n.* FROM NarrativeSummary n WHERE n.book=:book AND n.state='READY'
+        AND EXISTS (SELECT 1 FROM NarrativeSummary r WHERE r.book=:book AND r.level='STORY'
+            AND r.state='READY' AND r.canonRev=:canonRev)
+        ORDER BY n.updatedAt DESC,n.id DESC""")
+    protected abstract suspend fun summaries(book: Long, canonRev: Long): List<NarrativeSummary>
+
+    @Query("""UPDATE NarrativeSummary SET state='REVIEW' WHERE book=:book AND (id=:id OR level='STORY')""")
+    protected abstract suspend fun flagSummary(book: Long, id: Long)
+
     @Transaction
     open suspend fun saveBook(book: Book): Long {
         val before = book(book.id)
@@ -128,6 +146,7 @@ abstract class Library {
         val id = putBook(book)
         if (before == null) putState(SceneState(id))
         else if (before.copy(updated = book.updated) != book) {
+            invalidateSummaries(book.id, 0)
             val current = state(book.id)!!
             updateState(current.copy(workingRev = current.workingRev + 1, updatedAt = book.updated))
         }
@@ -331,6 +350,7 @@ abstract class Library {
     @Transaction
     open suspend fun remove(entry: Entry) {
         val before = get(entry.book, entry.id) ?: return
+        if (before.status in facts) invalidateSummaries(before.book, before.id)
         reviewDependents(before, null)
         erase(entry.book, entry.id)
         clearUnusedEmbeddings(entry.book)
@@ -364,6 +384,8 @@ abstract class Library {
             supersedesId = if (entry.status == "Corrigida" && version != 0L) version else entry.supersedesId)
         val record = if (entry.kind in listOf(CHAPTER, SCENE, ARCS))
             changed.copy(summary = Recall.summary(entry.text)) else changed
+        if (record.status in facts || previous?.status in facts) invalidateSummaries(record.book, record.id)
+        if (record.status in facts && record.sourceId != 0L) invalidateSummaries(record.book, record.sourceId)
         val inserted = put(record)
         val saved = if (entry.id == 0L) record.copy(id = inserted) else record
         if (entry.kind != VERSION && (entry.kind != CHAT || entry.status != "Gerando")) {
@@ -468,7 +490,24 @@ abstract class Library {
         val history = dialogue(book.id).filter { it.visibleTo(perspective) ||
             (it.category == OPENING && it.audience == PUBLIC) }.reversed()
         val obsolete = replacements(id).filter { it.length >= 3 && !it.startsWith("{") }.distinct()
-        val snapshot = Candidates(book, scene, active, memory, history, obsolete)
+        var snapshot = Candidates(book, scene, active, memory, history, obsolete)
+        if (!hybrid && !opening && viewer in listOf("", PUBLIC, PLAYER_ONLY)) {
+            val nodes = try {
+                summaries(id, state.canonRev)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: android.database.sqlite.SQLiteException) {
+                emptyList()
+            }
+            val conflict = nodes.firstOrNull { node ->
+                node.contentHash != sha256(node.content.toByteArray()) || snapshot.current(node.content) != node.content
+            }
+            if (conflict != null) flagSummary(id, conflict.id)
+            else if (nodes.isNotEmpty()) {
+                val direct = selected.map { it.owner }.toSet()
+                snapshot = snapshot.copy(summaries = nodes, direct = direct)
+            }
+        }
         val priorities = player + corrected + keyFacts + foundations + important + ongoing
         return TextRetrieval(snapshot, hits, scored, priorities, recent)
     }
@@ -529,8 +568,9 @@ val openingMigration = object : Migration(3, 4) {
 }
 
 @Database(entities = [Book::class, Entry::class, Passage::class, SearchText::class, SceneState::class,
-    Embedding::class, EmbeddingSource::class], version = 6)
+    Embedding::class, EmbeddingSource::class, NarrativeSummary::class, SummarySource::class], version = 7)
 abstract class Stories : RoomDatabase() {
     abstract fun library(): Library
     internal abstract fun embeddings(): EmbeddingDao
+    internal abstract fun summaries(): SummaryDao
 }

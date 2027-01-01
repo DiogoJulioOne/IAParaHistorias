@@ -51,7 +51,8 @@ val continuityMigration = object : Migration(2, 3) {
 data class Candidates(
     val book: Book, val state: SceneState, val active: Entry?,
     val memory: List<Hit>, val recent: List<Entry>,
-    val superseded: List<String> = emptyList()
+    val superseded: List<String> = emptyList(),
+    val summaries: List<NarrativeSummary> = emptyList(), val direct: Set<Long> = emptySet()
 ) {
     fun current(text: String): String = superseded.fold(text) { value, old ->
         value.replace(old, "[informação corrigida]", ignoreCase = true)
