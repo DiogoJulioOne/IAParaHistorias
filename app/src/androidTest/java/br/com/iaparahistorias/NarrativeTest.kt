@@ -128,7 +128,8 @@ class NarrativeTest {
                 instrumentation.runOnMainSync {
                     val night = screen.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
                     assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO, night)
-                    screen.findViewById<LinearLayout>(R.id.choices).getChildAt(1).performClick()
+                    (screen.findViewById<LinearLayout>(R.id.choices).getChildAt(1) as LinearLayout)
+                        .getChildAt(0).performClick()
                     assertEquals(View.VISIBLE, screen.findViewById<Button>(R.id.action).visibility)
                     screen.findViewById<View>(R.id.back).performClick()
                     assertEquals(View.VISIBLE, screen.findViewById<View>(R.id.home).visibility)
