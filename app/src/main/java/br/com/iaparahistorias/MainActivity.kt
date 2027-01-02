@@ -58,14 +58,12 @@ class MainActivity : ComponentActivity() {
     private var perspective = ""
     private var items: List<Any> = emptyList()
     private val query by lazy { findViewById<EditText>(R.id.filter) }
-    private val dark get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun dp(size: Int) = (size * resources.displayMetrics.density).toInt()
 
     override fun attachBaseContext(base: Context) {
         val config = Configuration(base.resources.configuration)
-        val night = base.appSettings().getBoolean("dark", false)
         config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
-            if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+            Configuration.UI_MODE_NIGHT_YES
         super.attachBaseContext(base.createConfigurationContext(config))
     }
 
@@ -82,6 +80,7 @@ class MainActivity : ComponentActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { view, insets ->
             val area = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             view.updatePadding(top = area.top, bottom = area.bottom)
+            if (home && page == null) window.setBackgroundDrawable(storyHome.windowBackground(area.top))
             insets
         }
         list.layoutManager = LinearLayoutManager(this)
@@ -100,8 +99,6 @@ class MainActivity : ComponentActivity() {
         query.doAfterTextChanged { render() }
         setupHome()
         buildNav()
-        findViewById<ImageButton>(R.id.navGear).setOnClickListener { openSettingsPage() }
-        findViewById<ImageButton>(R.id.navProfile).setOnClickListener { profileDialog() }
         if (state == null) offerGeminiKey()
         words.setText(vm.responseWords.toString())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -163,149 +160,22 @@ class MainActivity : ComponentActivity() {
         outState.putString("tab", section)
     }
 
-    private var continueCard: View? = null
-    private var continueLabel: TextView? = null
-    private var continueTitle: TextView? = null
-    private var continueInfo: TextView? = null
-    private var continueCover: ImageView? = null
-    private var continueProgress: ProgressBar? = null
     private var homeMode = AUTHOR
-    private val homeModeCards = mutableListOf<Pair<String, LinearLayout>>()
+    private val storyHome by lazy {
+        StoryHomeView(
+            this, homeMode,
+            onSelect = { homeMode = it },
+            onSettings = { openSettingsPage() },
+            onProfile = { profileDialog() },
+            onCreate = { editBook(null, homeMode) }
+        )
+    }
 
     private fun setupHome() {
         val choices = findViewById<LinearLayout>(R.id.choices)
-        choices.addView(ImageView(this).apply {
-            setImageResource(R.drawable.libra_hero)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            adjustViewBounds = true
-        }, LinearLayout.LayoutParams(-1, -2))
-        choices.addView(TextView(this).apply {
-            text = "O que vamos criar hoje?"
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            textSize = 23f
-            gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.libra_gold))
-            setPadding(0, dp(14), 0, 0)
-        }, LinearLayout.LayoutParams(-1, -2))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        modes.forEachIndexed { index, name ->
-            val icon = when (name) {
-                AUTHOR -> R.drawable.ic_modo_autor
-                NARRATOR -> R.drawable.ic_modo_narrador
-                else -> R.drawable.ic_modo_imersivo
-            }
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.libra_mode_card)
-                minimumHeight = dp(104)
-                isClickable = true
-                isFocusable = true
-                setPadding(dp(8), dp(10), dp(8), dp(10))
-                setOnClickListener { homeMode = name; renderHomeModes() }
-            }
-            card.addView(ImageView(this).apply {
-                setImageResource(icon)
-                imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.libra_gold))
-            }, LinearLayout.LayoutParams(dp(28), dp(28)))
-            card.addView(TextView(this).apply {
-                text = name
-                textSize = 14f
-                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-                setTextColor(getColor(R.color.libra_text))
-                setPadding(0, dp(6), 0, 0)
-            })
-            homeModeCards.add(name to card)
-            row.addView(card, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                if (index > 0) marginStart = dp(8)
-            })
-        }
-        choices.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(14)
-            bottomMargin = dp(4)
-        })
-        val label = TextView(this).apply {
-            text = "Continue sua aventura"
-            textSize = 15f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            setTextColor(getColor(R.color.libra_gold))
-            setPadding(dp(2), 0, 0, dp(8))
-        }
-        choices.addView(label, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-        continueLabel = label
-        val cover = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundResource(R.drawable.libra_thumb)
-            clipToOutline = true
-        }
-        val title = TextView(this).apply {
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            textSize = 16f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(getColor(R.color.libra_text))
-        }
-        val info = TextView(this).apply {
-            textSize = 13f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(getColor(R.color.libra_gold))
-        }
-        val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, dp(6))
-            max = 100
-            progressTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.libra_gold))
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x33FFFFFF)
-        }
-        val texts = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(title)
-            addView(info)
-            addView(progress)
-        }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundResource(R.drawable.libra_panel)
-            setPadding(dp(12), dp(12), dp(16), dp(12))
-            minimumHeight = dp(92)
-            isClickable = true
-            isFocusable = true
-        }
-        card.addView(cover, LinearLayout.LayoutParams(dp(64), dp(76)).apply { marginEnd = dp(12) })
-        card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        choices.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(8)
-            bottomMargin = dp(18)
-        })
-        choices.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
-            text = "✦  Criar no Estúdio"
-            isAllCaps = false
-            textSize = 16f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            setTextColor(android.graphics.Color.WHITE)
-            minimumWidth = 0
-            minimumHeight = dp(56)
-            setBackgroundResource(R.drawable.libra_studio_button)
-            setOnClickListener { editBook(null, homeMode) }
-        }, LinearLayout.LayoutParams(-1, dp(56)).apply { bottomMargin = dp(8) })
-        choices.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
-        continueCard = card
-        continueTitle = title
-        continueInfo = info
-        continueCover = cover
-        continueProgress = progress
-        renderHomeModes()
+        choices.setPadding(0, 0, 0, 0)
+        choices.addView(storyHome, LinearLayout.LayoutParams(-1, 0, 1f))
         refreshContinue()
-    }
-
-    private fun renderHomeModes() {
-        for ((name, card) in homeModeCards) {
-            val on = name == homeMode
-            card.isSelected = on
-            card.alpha = if (on) 1f else 0.88f
-        }
     }
 
     private fun goHome() {
@@ -322,6 +192,7 @@ class MainActivity : ComponentActivity() {
                 isClickable = true
                 isFocusable = true
                 tag = key
+                contentDescription = label
                 setOnClickListener { run() }
             }
             item.addView(ImageView(this).apply {
@@ -345,13 +216,22 @@ class MainActivity : ComponentActivity() {
         val nav = findViewById<LinearLayout>(R.id.regnumNav)
         nav.isVisible = visible
         findViewById<View>(R.id.navDivider).isVisible = visible && !homeScreen
-        findViewById<View>(R.id.homeArt).isVisible = homeScreen
-        findViewById<View>(R.id.navScrim).isVisible = homeScreen
-        nav.setBackgroundColor(if (homeScreen) 0xB3160E28.toInt() else getColor(R.color.regnum_nav))
+        val illustrated = homeScreen && page == null
+        findViewById<View>(R.id.homeArt).isVisible = homeScreen && !illustrated
+        findViewById<View>(R.id.navScrim).isVisible = homeScreen && !illustrated
+        nav.updateLayoutParams { height = if (illustrated) {
+            resources.displayMetrics.widthPixels * storyHome.navigation.intrinsicHeight / StoryHomeView.WIDTH
+        } else ViewGroup.LayoutParams.WRAP_CONTENT }
+        nav.setPadding(if (illustrated) 0 else dp(4))
+        if (illustrated) nav.background = storyHome.navigation
+        else nav.setBackgroundColor(if (homeScreen) 0 else getColor(R.color.regnum_nav))
         if (!visible) return
         val idle = if (homeScreen) R.color.libra_muted else R.color.regnum_muted
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i) as LinearLayout
+            item.updateLayoutParams { height = if (illustrated) -1 else -2 }
+            item.getChildAt(0).isVisible = !illustrated
+            item.getChildAt(1).isVisible = !illustrated
             val on = item.tag == active
             (item.getChildAt(0) as ImageView).alpha = if (on) 1f else 0.55f
             (item.getChildAt(1) as TextView).setTextColor(
@@ -360,31 +240,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refreshContinue() {
-        val card = continueCard ?: return
-        val title = continueTitle ?: return
-        val info = continueInfo ?: return
-        val cover = continueCover ?: return
         val latest = vm.books.value.firstOrNull()
-        cover.imageTintList = null
-        val has = latest != null
-        continueLabel?.isVisible = has
-        card.isVisible = has
-        if (!has) return
-        card.setOnClickListener { navigate(latest) }
-        title.text = latest!!.title
-        info.text = latest.mode
-        image(cover, latest.cover)
-        if (latest.cover.isBlank()) {
-            cover.isVisible = true
-            cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(latest.mode)])
+        storyHome.showStory(latest) { navigate(latest) }
+        if (latest == null) return
+        if (latest.cover.isNotBlank()) {
+            storyHome.setCover(decodeCover(latest.cover))
         }
         lifecycleScope.launch {
             val chapters = vm.db.entries(latest.id, CHAPTER).first()
             val approved = chapters.count { it.status == "Aprovada" || it.status == OFFICIAL }
             val number = chapters.lastOrNull()?.number ?: 0
             if (vm.books.value.firstOrNull()?.id == latest.id) {
-                info.text = if (number > 0) "${latest.mode} · Capítulo $number" else latest.mode
-                continueProgress?.progress = if (chapters.isEmpty()) 0 else approved * 100 / chapters.size
+                val description = if (number > 0) "${latest.mode} · Capítulo $number" else latest.mode
+                storyHome.updateProgress(description, if (chapters.isEmpty()) 0 else approved * 100 / chapters.size)
             }
         }
     }
@@ -395,13 +263,13 @@ class MainActivity : ComponentActivity() {
         navigate(null)
         val choices = findViewById<LinearLayout>(R.id.choices)
         choices.removeAllViews()
+        choices.setPadding(dp(18), dp(8), dp(18), dp(24))
         buildSettingsPage(choices)
         val title = findViewById<TextView>(R.id.title)
         title.text = "Ajustes"
         title.gravity = Gravity.CENTER
         title.isVisible = true
         title.setTextColor(getColor(R.color.libra_text))
-        findViewById<View>(R.id.homeBar).isVisible = false
         findViewById<View>(R.id.back).isVisible = true
         updateNav(true, "settings", true)
     }
@@ -490,15 +358,6 @@ class MainActivity : ComponentActivity() {
                 }
                 .setNegativeButton("Cancelar", null).show()
         }
-        row("Aparência", if (dark) "Noite encantada" else "Pergaminho antigo") {
-            AlertDialog.Builder(this).setTitle("Aparência").setSingleChoiceItems(
-                arrayOf("Pergaminho Antigo", "Sombrio Moderno"), if (dark) 1 else 0
-            ) { dialog, index ->
-                prefs.edit().putBoolean("dark", index == 1).apply()
-                dialog.dismiss()
-                recreate()
-            }.show()
-        }
         row("Leitura", "Tamanho do texto · ${prefs.getInt("font", 19)} sp") {
             numberDialog("Tamanho do texto", prefs.getInt("font", 19), 14, 30) {
                 prefs.edit().putInt("font", it).apply()
@@ -538,7 +397,7 @@ class MainActivity : ComponentActivity() {
         tabs.removeAllViews()
         val title = findViewById<TextView>(R.id.title)
         title.text = when {
-            home -> "LibraVelle"
+            home -> "IAParaHistorias"
             next == null -> "Minha biblioteca"
             tab == CHAT -> next.title
             tab == MEMORY -> "Meu universo"
@@ -549,12 +408,19 @@ class MainActivity : ComponentActivity() {
         title.setAutoSizeTextTypeUniformWithConfiguration(
             if (home) 14 else 16, if (home) 20 else 28, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         findViewById<View>(R.id.back).isVisible = !home
-        findViewById<View>(R.id.homeBar).isVisible = home
+        findViewById<View>(R.id.mainHeader).isVisible = !home || page != null
+        findViewById<View>(R.id.homeWrap).isVisible = home
+        findViewById<View>(R.id.settingsBackdrop).isVisible = page != null
         title.isVisible = !home
         findViewById<View>(R.id.headerLine).isVisible = !home
-        WindowInsetsControllerCompat(window, findViewById(R.id.root)).isAppearanceLightStatusBars = !home
-        window.setBackgroundDrawable(if (home) getDrawable(R.drawable.libra_night_bg)
-            else getDrawable(R.drawable.paper_texture))
+        val root = findViewById<View>(R.id.root)
+        val sidePadding = if (home && page == null) 0 else dp(24)
+        root.updatePadding(left = sidePadding, right = sidePadding)
+        window.setBackgroundDrawable(when {
+            home && page == null -> storyHome.windowBackground(root.paddingTop)
+            home -> getDrawable(R.drawable.libra_night_bg)
+            else -> getDrawable(R.drawable.ui_sombrio_fundo)
+        })
         val icon = findViewById<ImageButton>(R.id.menu)
         icon.setImageResource(when {
             home -> R.drawable.settings
@@ -773,11 +639,15 @@ class MainActivity : ComponentActivity() {
     private fun image(view: ImageView, path: String) {
         view.isVisible = path.isNotEmpty()
         if (path.isEmpty()) return
+        view.setImageBitmap(decodeCover(path))
+    }
+
+    private fun decodeCover(path: String): android.graphics.Bitmap? {
         val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(path, options)
         options.inSampleSize = (maxOf(options.outHeight, options.outWidth) / 480).coerceAtLeast(1)
         options.inJustDecodeBounds = false
-        view.setImageBitmap(BitmapFactory.decodeFile(path, options))
+        return BitmapFactory.decodeFile(path, options)
     }
 
     private inner class Cards : androidx.recyclerview.widget.ListAdapter<Any, Cards.Holder>(object : DiffUtil.ItemCallback<Any>() {
@@ -837,16 +707,14 @@ class MainActivity : ComponentActivity() {
                     card.setOnClickListener { if (item.kind == CHAT) message(item) else editEntry(item) }
                 }
             }
-            val chapter = item is Entry && item.kind == CHAPTER
             card.setBackgroundResource(when {
                 item is Entry && item.kind == CHAT ->
                     if (item.title == "Você") R.drawable.user else R.drawable.ai
-                chapter -> R.drawable.regnum_paper_card
                 else -> R.drawable.regnum_card
             })
-            name.setTextColor(getColor(if (chapter) R.color.regnum_paper_ink else R.color.regnum_text))
-            info.setTextColor(getColor(if (chapter) R.color.regnum_paper_muted else R.color.regnum_muted))
-            body.setTextColor(getColor(if (chapter) R.color.regnum_paper_ink else R.color.regnum_text))
+            name.setTextColor(getColor(R.color.regnum_text))
+            info.setTextColor(getColor(R.color.regnum_muted))
+            body.setTextColor(getColor(R.color.regnum_text))
             if (item is Entry) body.textSize = vm.preferences.getInt("font", 19).toFloat()
             body.maxLines = if (book != null && section == CHAT) Int.MAX_VALUE else 4
             body.ellipsize = android.text.TextUtils.TruncateAt.END
@@ -1444,16 +1312,6 @@ class MainActivity : ComponentActivity() {
         val form = Form("Configurações")
         form.note("Sua Coautora · Tom, ritmo e preferências")
         val prefs = vm.preferences
-        form.fields.button("Aparência") {
-            AlertDialog.Builder(this).setTitle("Aparência").setSingleChoiceItems(
-                arrayOf("Pergaminho Antigo", "Sombrio Moderno"), if (dark) 1 else 0
-            ) { dialog, index ->
-                prefs.edit().putBoolean("dark", index == 1).apply()
-                dialog.dismiss()
-                form.dialog.dismiss()
-                recreate()
-            }.show()
-        }
         form.fields.button("Atualizações") { updateOptions() }
         form.fields.button("Dados e armazenamento") { backupOptions() }
         form.fields.button("Chave da API do Gemini") { form.dialog.dismiss(); geminiKey() }

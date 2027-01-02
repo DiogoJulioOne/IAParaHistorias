@@ -118,16 +118,17 @@ class NarrativeTest {
 
     @Test fun themesAndNavigation() {
         val prefs = app.getSharedPreferences("configuracao", 0)
-        val previous = prefs.getBoolean("dark", false)
+        val previous = prefs.all["dark"] as? Boolean
         try {
-            for (dark in listOf(false, true)) {
-                prefs.edit().putBoolean("dark", dark).commit()
+            for (legacyDark in listOf(false, true)) {
+                prefs.edit().putBoolean("dark", legacyDark).commit()
                 val intent = Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 val screen = instrumentation.startActivitySync(intent)
                 instrumentation.waitForIdleSync()
                 instrumentation.runOnMainSync {
                     val night = screen.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                    assertEquals(if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO, night)
+                    assertEquals(Configuration.UI_MODE_NIGHT_YES, night)
+                    assertEquals(0xff101013.toInt(), screen.getColor(R.color.paper))
                     (screen.findViewById<LinearLayout>(R.id.regnumNav).getChildAt(1) as LinearLayout)
                         .performClick()
                     assertEquals(View.VISIBLE, screen.findViewById<Button>(R.id.action).visibility)
@@ -138,7 +139,9 @@ class NarrativeTest {
                 instrumentation.waitForIdleSync()
             }
         } finally {
-            prefs.edit().putBoolean("dark", previous).commit()
+            val editor = prefs.edit()
+            if (previous == null) editor.remove("dark") else editor.putBoolean("dark", previous)
+            editor.commit()
         }
     }
 }
