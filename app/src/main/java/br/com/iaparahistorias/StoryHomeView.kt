@@ -4,6 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Shader
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.drawable.StateListDrawable
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -40,16 +47,25 @@ internal class StoryHomeView(
     private val header = Rect(0, TOP, WIDTH, 186)
     private val hero = Rect(0, 186, WIDTH, 765)
     private val backdrop = Rect(0, 765, WIDTH, 1000)
-    private val inactive = Rect(308, 766, 544, 971)
     private val modeLeft = listOf(45, 308, 569)
     private val caption = Rect(0, 1000, WIDTH, 1069)
     private val footer = Rect(0, 1259, WIDTH, BOTTOM)
     private val emptySpace = Rect(0, 1259, WIDTH, 1292)
     private val coverArea = Rect(73, 1090, 246, 1237)
     private val defaultCover = crop(coverArea)
+    private val fallbackCovers by lazy {
+        mapOf(
+            AUTHOR to crop(Rect(512, 208, 700, 344)),
+            NARRATOR to defaultCover,
+            IMMERSIVE to crop(Rect(112, 212, 345, 349))
+        )
+    }
+
+    fun fallbackCover(mode: String): Bitmap = fallbackCovers[mode] ?: defaultCover
     private val star = BitmapDrawable(resources, crop(Rect(151, 0, 697, TOP)))
+    private val interiorStar by lazy { BitmapDrawable(resources, fadedArtwork(Rect(365, 5, 486, 104))) }
     private val track = Rect(279, 1205, 776, 1224)
-    private val staticArt = listOf(header, hero, backdrop, footer)
+    private val staticArt = listOf(header, hero, footer)
     private val card = button(cardArea, "Continue sua aventura") {}
     private val cover = ImageView(context).apply {
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -112,7 +128,7 @@ internal class StoryHomeView(
         if (book != null) {
             card.setOnClickListener { open() }
             title.text = book.title
-            cover.setImageBitmap(defaultCover)
+            cover.setImageBitmap(fallbackCover(book.mode))
             updateProgress(book.mode, 0)
         }
         invalidate()
@@ -138,6 +154,37 @@ internal class StoryHomeView(
             setLayerSize(1, resources.displayMetrics.widthPixels * 546 / WIDTH, inset)
         }
     }
+
+    fun interiorBackground(): LayerDrawable {
+        val night = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xff09051d.toInt(), 0xff180d33.toInt(), 0xff09051c.toInt())
+        )
+        return LayerDrawable(arrayOf(night, interiorStar)).apply {
+            setLayerGravity(1, Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+            setLayerSize(1, dp(52), dp(43))
+        }
+    }
+
+    private fun dp(size: Int) = (size * resources.displayMetrics.density).roundToInt()
+
+    // Let the book and star fade into the night background on the inner screens.
+    private fun fadedArtwork(area: Rect): Bitmap {
+        val bitmap = crop(area).copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(bitmap)
+        val brush = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) }
+        val w = bitmap.width.toFloat()
+        val h = bitmap.height.toFloat()
+        val fade = intArrayOf(0, -1, -1, 0)
+        val stops = floatArrayOf(0f, 0.14f, 0.86f, 1f)
+        brush.shader = LinearGradient(0f, 0f, w, 0f, fade, stops, Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, brush)
+        brush.shader = LinearGradient(0f, 0f, 0f, h, fade, stops, Shader.TileMode.CLAMP)
+        canvas.drawRect(0f, 0f, w, h, brush)
+        return bitmap
+    }
+
+    val studioBook by lazy { fadedArtwork(Rect(0, 1400, WIDTH, 1668)) }
 
     val navigation = BitmapDrawable(resources, crop(Rect(0, BOTTOM, WIDTH, 1834)))
 
@@ -174,7 +221,17 @@ internal class StoryHomeView(
         for (region in staticArt) {
             canvas.drawBitmap(art, region, region, paint)
         }
-        drawModes(canvas)
+        if (modeButtons.first().isSelected) {
+            canvas.drawBitmap(art, backdrop, backdrop, paint)
+        } else {
+            canvas.drawBitmap(art, Rect(0, 651, WIDTH, 670), backdrop, paint)
+            for (button in modeButtons) {
+                val region = positions.getValue(button)
+                if (button.isSelected) drawGlow(canvas, region)
+                val artwork = modeArt.getValue(button.contentDescription.toString())
+                canvas.drawBitmap(artwork.getValue(button.isSelected), null, region, paint)
+            }
+        }
         if (card.isVisible) {
             canvas.drawBitmap(art, caption, caption, paint)
             drawStory(canvas)
@@ -183,20 +240,72 @@ internal class StoryHomeView(
         }
     }
 
-    private fun drawModes(canvas: Canvas) {
-        if (modeButtons.first().isSelected) return
-        canvas.drawBitmap(art, emptySpace, Rect(0, 765, WIDTH, 1000), paint)
-        val active = positions.getValue(modeButtons[0])
-        for (button in modeButtons) {
-            val area = positions.getValue(button)
-            if (button.isSelected || button == modeButtons.first()) {
-                canvas.drawBitmap(art, if (button.isSelected) active else inactive, area, paint)
-                val icon = Rect(area.left + 32, 794, area.right - 32, 945)
-                canvas.drawBitmap(art, icon, icon, paint)
-            } else {
-                canvas.drawBitmap(art, area, area, paint)
-            }
+    private fun drawGlow(canvas: Canvas, area: Rect) {
+        val glow = Paint().apply {
+            shader = RadialGradient(area.exactCenterX(), area.exactCenterY(), 160f,
+                intArrayOf(0x66ffb961, 0x40ffb961, 0x00ffb961),
+                floatArrayOf(0f, 0.68f, 1f), Shader.TileMode.CLAMP)
         }
+        canvas.drawRect(backdrop, glow)
+    }
+
+    // Keep the gold lettering and symbols separate from the original card background.
+    private val navIcons by lazy {
+        listOf(116, 323, 526, 735).map { x ->
+            val area = Rect(x - 30, 1695, x + 30, 1755)
+            val icon = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888)
+            val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(floatArrayOf(
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 0f, 0f, 0f, 255f,
+                    0f, 2.2f, 0f, 0f, -100f
+                ))
+            }
+            Canvas(icon).drawBitmap(art, area, Rect(0, 0, 60, 60), tint)
+            icon
+        }
+    }
+
+    fun navigationIcon(index: Int) = navIcons[index]
+
+    private val modeArt by lazy {
+        modes.associateWith { mode ->
+            val left = modeLeft[modes.indexOf(mode)]
+            val symbol = Rect(left + 19, 787, left + 217, 954)
+            mapOf(false to modeCard(symbol, false), true to modeCard(symbol, true))
+        }
+    }
+
+    private fun modeCard(symbol: Rect, selected: Boolean): Bitmap {
+        val bitmap = Bitmap.createBitmap(236, 205, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val brush = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val top = if (selected) 0xff573346.toInt() else 0xff1a1038.toInt()
+        val bottom = if (selected) 0xff28162e.toInt() else 0xff120a29.toInt()
+        brush.shader = LinearGradient(0f, 0f, 0f, 205f, top, bottom, Shader.TileMode.CLAMP)
+        canvas.drawRoundRect(2f, 2f, 234f, 203f, 32f, 32f, brush)
+        brush.shader = null
+        brush.style = Paint.Style.STROKE
+        brush.strokeWidth = if (selected) 4f else 3f
+        brush.color = if (selected) 0xffffd68c.toInt() else 0xff43236c.toInt()
+        canvas.drawRoundRect(2f, 2f, 234f, 203f, 32f, 32f, brush)
+        brush.style = Paint.Style.FILL
+        brush.color = -1
+        brush.colorFilter = ColorMatrixColorFilter(floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            2.5f, 0f, 0f, 0f, -240f
+        ))
+        canvas.drawBitmap(art, symbol, Rect(19, 21, 217, 188), brush)
+        return bitmap
+    }
+
+    fun modeDrawable(mode: String) = StateListDrawable().apply {
+        val states = modeArt.getValue(mode)
+        addState(intArrayOf(android.R.attr.state_selected), BitmapDrawable(resources, states.getValue(true)))
+        addState(intArrayOf(), BitmapDrawable(resources, states.getValue(false)))
     }
 
     private fun drawStory(canvas: Canvas) {

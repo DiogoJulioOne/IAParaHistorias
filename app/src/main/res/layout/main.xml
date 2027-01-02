@@ -1,18 +1,16 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:orientation="vertical" android:paddingHorizontal="24dp">
-    <LinearLayout android:id="@+id/mainHeader" android:layout_width="match_parent" android:layout_height="56dp" android:gravity="center_vertical">
+    android:orientation="vertical" android:paddingHorizontal="18dp">
+    <LinearLayout android:id="@+id/mainHeader" android:layout_width="match_parent" android:layout_height="64dp" android:gravity="center_vertical">
         <ImageButton android:id="@+id/back" style="@style/Icon" android:src="@drawable/back" android:contentDescription="Voltar"/>
         <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1"
             android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="serif"
-            android:textStyle="bold" android:textColor="@color/ink" android:textSize="25sp"/>
+            android:textStyle="bold" android:textColor="@color/libra_gold" android:textSize="25sp"/>
         <ImageButton android:id="@+id/menu" style="@style/Icon" android:src="@drawable/settings" android:contentDescription="Ajustes"/>
     </LinearLayout>
-    <View android:id="@+id/headerLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line"/>
+    <View android:id="@+id/headerLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/regnum_stroke"/>
     <FrameLayout android:id="@+id/homeWrap" android:layout_width="match_parent"
-        android:layout_height="0dp" android:layout_weight="1" android:layout_marginHorizontal="-24dp">
-        <br.com.iaparahistorias.LibraVelleCosmosView android:id="@+id/settingsBackdrop"
-            android:layout_width="match_parent" android:layout_height="match_parent"/>
+        android:layout_height="0dp" android:layout_weight="1">
         <ScrollView android:id="@+id/home" android:layout_width="match_parent" android:layout_height="match_parent"
             android:fillViewport="true">
             <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="match_parent"
@@ -21,14 +19,14 @@
         </ScrollView>
     </FrameLayout>
     <HorizontalScrollView android:id="@+id/navigation" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:scrollbars="none" android:layout_marginTop="10dp">
+        android:layout_height="wrap_content" android:scrollbars="none" android:fillViewport="true" android:layout_marginTop="10dp">
         <LinearLayout android:id="@+id/tabs" android:orientation="horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
     </HorizontalScrollView>
     <ImageView android:id="@+id/banner" android:layout_width="match_parent" android:layout_height="116dp"
         android:scaleType="centerCrop" android:layout_marginTop="10dp" android:visibility="gone"/>
-    <EditText android:id="@+id/filter" android:layout_width="match_parent" android:layout_height="48dp"
+    <EditText android:id="@+id/filter" android:layout_width="match_parent" android:layout_height="50dp"
         android:background="@drawable/regnum_field" android:paddingHorizontal="14dp" android:layout_marginVertical="8dp"
-        android:singleLine="true" android:textSize="15sp"/>
+        android:singleLine="true" android:textSize="15sp" android:textColorHint="@color/regnum_muted"/>
     <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textSize="18sp" android:gravity="center" android:paddingTop="48dp" android:textColor="@color/muted"/>
     <androidx.recyclerview.widget.RecyclerView android:id="@+id/list" android:layout_width="match_parent"
@@ -54,17 +52,6 @@
         <Button android:id="@+id/action" style="@style/Primary" android:layout_width="0dp"
             android:layout_weight="1"/>
     </LinearLayout>
-    <View android:id="@+id/navDivider" android:layout_width="match_parent" android:layout_height="1dp"
-        android:background="@color/regnum_stroke" android:visibility="gone"/>
-    <FrameLayout android:id="@+id/navWrap" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginHorizontal="-24dp">
-        <ImageView android:id="@+id/homeArt" android:layout_width="match_parent" android:layout_height="150dp"
-            android:layout_gravity="bottom" android:scaleType="centerCrop" android:visibility="gone"
-            android:src="@drawable/libra_book_bottom" android:contentDescription="@null"/>
-        <View android:id="@+id/navScrim" android:layout_width="match_parent" android:layout_height="76dp"
-            android:layout_gravity="bottom" android:background="@drawable/libra_scrim" android:visibility="gone"/>
-        <LinearLayout android:id="@+id/regnumNav" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_gravity="bottom" android:orientation="horizontal" android:visibility="gone"
-            android:background="@color/regnum_nav" android:padding="4dp"/>
-    </FrameLayout>
+    <LinearLayout android:id="@+id/regnumNav" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:visibility="gone" android:gravity="center_vertical"/>
 </LinearLayout>

@@ -1,19 +1,20 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
-    android:padding="24dp">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical">
+    android:paddingHorizontal="18dp" android:paddingVertical="10dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="64dp" android:gravity="center_vertical">
         <ImageButton android:id="@+id/back" style="@style/Icon" android:src="@drawable/back" android:contentDescription="Voltar"/>
         <TextView android:id="@+id/title" android:layout_width="0dp" android:layout_weight="1" android:gravity="center"
             android:layout_height="wrap_content" android:fontFamily="serif" android:textStyle="bold"
-            android:textSize="24sp" android:textColor="@color/ink"/>
+            android:textSize="24sp" android:textColor="@color/libra_gold" android:maxLines="1" android:ellipsize="end"/>
+        <Space android:layout_width="48dp" android:layout_height="1dp"/>
     </LinearLayout>
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line"/>
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true">
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/regnum_stroke"/>
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:fillViewport="true" android:scrollbars="none">
         <LinearLayout android:id="@+id/fields" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="vertical" android:paddingVertical="12dp"/>
     </ScrollView>
     <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content">
         <LinearLayout android:id="@+id/tools" android:orientation="horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
     </HorizontalScrollView>
-    <Button android:id="@+id/action" style="@style/Primary" android:text="Salvar"/>
+    <Button android:id="@+id/action" style="@style/Primary" android:text="Salvar" android:layout_height="54dp" android:fontFamily="sans"/>
 </LinearLayout>

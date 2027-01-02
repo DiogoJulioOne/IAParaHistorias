@@ -179,13 +179,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun goHome() {
+        if (page != null) return closePage()
         home = true
         navigate(null)
     }
 
     private fun buildNav() {
         val nav = findViewById<LinearLayout>(R.id.regnumNav)
-        fun navItem(key: String, label: String, icon: Int, run: () -> Unit) {
+        fun navItem(key: String, label: String, run: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -196,46 +197,48 @@ class MainActivity : ComponentActivity() {
                 setOnClickListener { run() }
             }
             item.addView(ImageView(this).apply {
-                setImageResource(icon)
-                alpha = 0.55f
+                setImageBitmap(storyHome.navigationIcon(nav.childCount))
+                scaleType = ImageView.ScaleType.FIT_CENTER
             }, LinearLayout.LayoutParams(dp(26), dp(26)))
             item.addView(TextView(this).apply {
                 text = label
-                textSize = 11f
-                setTextColor(getColor(R.color.regnum_muted))
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setPadding(0, dp(4), 0, 0)
             })
             nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        navItem("home", "Início", R.drawable.nav_ic_home) { goHome() }
-        navItem("library", "Biblioteca", R.drawable.nav_ic_library) { library("") }
-        navItem("studio", "Estúdio", R.drawable.nav_ic_studio) { editBook(null, homeMode) }
-        navItem("settings", "IA", R.drawable.nav_ic_ai) { settings() }
+        navItem("home", "Início") { goHome() }
+        navItem("library", "Biblioteca") { library("") }
+        navItem("studio", "Estúdio") { editBook(null, homeMode) }
+        navItem("settings", "IA") { settings() }
     }
 
-    private fun updateNav(visible: Boolean, active: String?, homeScreen: Boolean = false) {
+    private fun updateNav(visible: Boolean, active: String?) {
         val nav = findViewById<LinearLayout>(R.id.regnumNav)
         nav.isVisible = visible
-        findViewById<View>(R.id.navDivider).isVisible = visible && !homeScreen
-        val illustrated = homeScreen && page == null
-        findViewById<View>(R.id.homeArt).isVisible = homeScreen && !illustrated
-        findViewById<View>(R.id.navScrim).isVisible = homeScreen && !illustrated
-        nav.updateLayoutParams { height = if (illustrated) {
-            resources.displayMetrics.widthPixels * storyHome.navigation.intrinsicHeight / StoryHomeView.WIDTH
-        } else ViewGroup.LayoutParams.WRAP_CONTENT }
-        nav.setPadding(if (illustrated) 0 else dp(4))
-        if (illustrated) nav.background = storyHome.navigation
-        else nav.setBackgroundColor(if (homeScreen) 0 else getColor(R.color.regnum_nav))
         if (!visible) return
-        val idle = if (homeScreen) R.color.libra_muted else R.color.regnum_muted
+        val illustrated = active == "home"
+        nav.updateLayoutParams<LinearLayout.LayoutParams> {
+            height = if (illustrated) {
+                resources.displayMetrics.widthPixels * storyHome.navigation.intrinsicHeight / StoryHomeView.WIDTH
+            } else dp(72)
+            bottomMargin = if (illustrated) 0 else dp(6)
+        }
+        if (illustrated) nav.background = storyHome.navigation
+        else nav.setBackgroundResource(R.drawable.regnum_nav)
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i) as LinearLayout
-            item.updateLayoutParams { height = if (illustrated) -1 else -2 }
-            item.getChildAt(0).isVisible = !illustrated
-            item.getChildAt(1).isVisible = !illustrated
-            val on = item.tag == active
-            (item.getChildAt(0) as ImageView).alpha = if (on) 1f else 0.55f
-            (item.getChildAt(1) as TextView).setTextColor(
-                getColor(if (on) R.color.regnum_gold else idle))
+            item.updateLayoutParams { height = ViewGroup.LayoutParams.MATCH_PARENT }
+            item.isSelected = item.tag == active
+            val tint = getColor(if (item.isSelected) R.color.regnum_gold else R.color.regnum_muted)
+            val icon = item.getChildAt(0) as ImageView
+            val label = item.getChildAt(1) as TextView
+            icon.isVisible = !illustrated
+            label.isVisible = !illustrated
+            icon.setColorFilter(tint)
+            label.setTextColor(tint)
         }
     }
 
@@ -269,9 +272,8 @@ class MainActivity : ComponentActivity() {
         title.text = "Ajustes"
         title.gravity = Gravity.CENTER
         title.isVisible = true
-        title.setTextColor(getColor(R.color.libra_text))
+        title.setTextColor(getColor(R.color.libra_gold))
         findViewById<View>(R.id.back).isVisible = true
-        updateNav(true, "settings", true)
     }
 
     private fun closePage() {
@@ -380,6 +382,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun library(selected: String) {
+        if (page != null) closePage()
         home = false
         filter = selected
         navigate(null)
@@ -404,22 +407,20 @@ class MainActivity : ComponentActivity() {
             else -> tab
         }
         title.gravity = if (home) Gravity.START else Gravity.CENTER
-        title.setTextColor(getColor(R.color.ink))
+        title.setTextColor(getColor(R.color.libra_gold))
         title.setAutoSizeTextTypeUniformWithConfiguration(
-            if (home) 14 else 16, if (home) 20 else 28, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            if (home) 14 else 16, if (home) 24 else 25, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         findViewById<View>(R.id.back).isVisible = !home
         findViewById<View>(R.id.mainHeader).isVisible = !home || page != null
         findViewById<View>(R.id.homeWrap).isVisible = home
-        findViewById<View>(R.id.settingsBackdrop).isVisible = page != null
         title.isVisible = !home
         findViewById<View>(R.id.headerLine).isVisible = !home
         val root = findViewById<View>(R.id.root)
-        val sidePadding = if (home && page == null) 0 else dp(24)
+        val sidePadding = if (home && page == null) 0 else dp(18)
         root.updatePadding(left = sidePadding, right = sidePadding)
         window.setBackgroundDrawable(when {
             home && page == null -> storyHome.windowBackground(root.paddingTop)
-            home -> getDrawable(R.drawable.libra_night_bg)
-            else -> getDrawable(R.drawable.ui_sombrio_fundo)
+            else -> storyHome.interiorBackground()
         })
         val icon = findViewById<ImageButton>(R.id.menu)
         icon.setImageResource(when {
@@ -430,12 +431,15 @@ class MainActivity : ComponentActivity() {
         })
         icon.contentDescription = if (home) "Configurações" else if (next == null || tab == MEMORY) "Buscar" else "Opções"
         icon.isVisible = !home
+        icon.setColorFilter(getColor(R.color.libra_gold))
+        findViewById<ImageButton>(R.id.back).setColorFilter(getColor(R.color.libra_gold))
         findViewById<View>(R.id.home).isVisible = home
         updateNav(home || next == null || tab == MEMORY, when {
+            page != null -> "settings"
             home -> "home"
             next == null -> "library"
             else -> null
-        }, home)
+        })
         list.isVisible = !home
         findViewById<View>(R.id.navigation).isVisible = !home && (next == null || tab != CHAT)
         findViewById<View>(R.id.chat).isVisible = next != null && tab == CHAT
@@ -460,6 +464,12 @@ class MainActivity : ComponentActivity() {
             (listOf("Todas") + modes).forEach { name ->
                 val choice = tabs.button(name) { library(if (name == "Todas") "" else name) }
                 chip(choice, name == filter || name == "Todas" && filter.isBlank())
+                choice.updateLayoutParams<LinearLayout.LayoutParams> {
+                    width = 0
+                    weight = 1f
+                    height = dp(44)
+                    marginEnd = if (name == modes.last()) 0 else dp(6)
+                }
             }
             show(vm.books.value)
             return
@@ -493,12 +503,14 @@ class MainActivity : ComponentActivity() {
 
     private fun chip(button: Button, active: Boolean) {
         button.setBackgroundResource(if (active) R.drawable.regnum_chip_active else R.drawable.regnum_chip)
-        button.setTextColor(getColor(if (active) R.color.regnum_on_primary else R.color.regnum_text))
-        button.textSize = 14f
+        button.setTextColor(getColor(if (active) R.color.regnum_gold else R.color.regnum_text))
+        button.textSize = 13f
+        button.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+        button.setPadding(dp(3), 0, dp(3), 0)
+        button.setSingleLine()
+        button.setAutoSizeTextTypeUniformWithConfiguration(10, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         button.minimumWidth = 0
         button.minWidth = 0
-
-
         button.updateLayoutParams<LinearLayout.LayoutParams> { if (weight == 0f) width = dp(if (button.text.length >= 8) 96 else 78) }
     }
 
@@ -592,6 +604,7 @@ class MainActivity : ComponentActivity() {
         }
         action.isVisible = !home
         if (current == null) {
+            action.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             action.setBackgroundResource(R.drawable.regnum_button)
             action.setTextColor(getColor(R.color.regnum_on_primary))
         } else {
@@ -679,13 +692,12 @@ class MainActivity : ComponentActivity() {
             when (item) {
                 is Book -> {
                     name.text = item.title
-                    info.text = "${item.mode} · ${item.genre}"
+                    info.text = listOf(item.mode, item.genre).filter { it.isNotBlank() }.joinToString(" · ")
+                    info.isVisible = true
                     body.text = item.summary
-                    image(cover, item.cover)
-                    if (item.cover.isBlank()) {
-                        cover.isVisible = true
-                        cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(item.mode)])
-                    }
+                    cover.isVisible = true
+                    val bitmap = item.cover.takeIf { it.isNotBlank() }?.let { decodeCover(it) }
+                    cover.setImageBitmap(bitmap ?: storyHome.fallbackCover(item.mode))
                     configure.isVisible = false
                     configure.setOnClickListener { navigate(item); options() }
                     card.setOnClickListener { navigate(item) }
@@ -713,9 +725,10 @@ class MainActivity : ComponentActivity() {
                 else -> R.drawable.regnum_card
             })
             name.setTextColor(getColor(R.color.regnum_text))
-            info.setTextColor(getColor(R.color.regnum_muted))
-            body.setTextColor(getColor(R.color.regnum_text))
-            if (item is Entry) body.textSize = vm.preferences.getInt("font", 19).toFloat()
+            info.setTextColor(getColor(if (item is Book) R.color.regnum_gold else R.color.regnum_muted))
+            body.setTextColor(getColor(if (item is Book) R.color.regnum_muted else R.color.regnum_text))
+            body.textSize = if (item is Entry) vm.preferences.getInt("font", 19).toFloat() else 14f
+            body.isVisible = body.text.isNotBlank()
             body.maxLines = if (book != null && section == CHAT) Int.MAX_VALUE else 4
             body.ellipsize = android.text.TextUtils.TruncateAt.END
         }
@@ -732,10 +745,15 @@ class MainActivity : ComponentActivity() {
         button.isAllCaps = false
         button.setTextColor(getColor(R.color.regnum_text))
         button.setBackgroundResource(R.drawable.regnum_card)
+        button.textSize = 15f
+        button.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
         button.minimumHeight = dp(48)
         button.setPadding(dp(14), 0, dp(14), 0)
         button.setOnClickListener { run() }
-        addView(button, LinearLayout.LayoutParams(if (orientation == LinearLayout.VERTICAL) -1 else -2, dp(48)).apply { setMargins(0, dp(4), dp(6), dp(4)) })
+        val vertical = orientation == LinearLayout.VERTICAL
+        addView(button, LinearLayout.LayoutParams(if (vertical) -1 else -2, dp(48)).apply {
+            setMargins(0, dp(4), if (vertical) 0 else dp(6), dp(4))
+        })
         return button
     }
 
@@ -747,12 +765,15 @@ class MainActivity : ComponentActivity() {
         val save: Button
         init {
             dialog.setContentView(R.layout.editor)
+            dialog.window?.setBackgroundDrawable(storyHome.interiorBackground())
+            dialog.findViewById<ImageButton>(R.id.back).setColorFilter(getColor(R.color.libra_gold))
             dialog.findViewById<View>(R.id.back).setOnClickListener { dialog.dismiss() }
             dialog.findViewById<TextView>(R.id.title).text = label
             fields = dialog.findViewById(R.id.fields)
             tools = dialog.findViewById(R.id.tools)
             save = dialog.findViewById(R.id.action)
             save.setBackgroundResource(R.drawable.regnum_button)
+            save.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             save.setTextColor(getColor(R.color.regnum_on_primary))
             val panel = fields.parent.parent as View
             val padding = panel.paddingTop
@@ -767,19 +788,35 @@ class MainActivity : ComponentActivity() {
             dialog.setOnDismissListener { picture = null; onClose() }
         }
 
-        fun note(value: String) {
+        fun note(value: String, heading: Boolean = false) {
             fields.addView(TextView(this@MainActivity).apply {
                 text = value
-                textSize = 16f
-                setTextColor(getColor(R.color.ink))
-                setPadding(0, dp(10), 0, dp(8))
+                textSize = if (heading) 16f else 14f
+                setTextColor(getColor(if (heading) R.color.regnum_gold else R.color.regnum_muted))
+                if (heading) setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
+                setLineSpacing(0f, 1.15f)
+                setPadding(0, dp(if (heading) 16 else 8), 0, dp(8))
             })
         }
 
+        fun link(label: String, run: () -> Unit) {
+            fields.button(label, run).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                val arrow = getDrawable(R.drawable.arrow)?.mutate()
+                arrow?.setBounds(0, 0, dp(18), dp(18))
+                arrow?.setTint(getColor(R.color.regnum_gold))
+                setCompoundDrawablesRelative(null, null, arrow, null)
+                setPadding(dp(18), 0, dp(18), 0)
+            }
+        }
+
         fun field(label: String, value: String, rows: Int = 1): EditText {
-            note(label)
+            note(label, heading = true)
             val input = EditText(this@MainActivity)
             input.setBackgroundResource(R.drawable.regnum_field)
+            input.setTextColor(getColor(R.color.regnum_text))
+            input.setHintTextColor(getColor(R.color.regnum_muted))
+            input.textSize = 16f
             input.setPadding(dp(12), dp(12), dp(12), dp(12))
             input.minHeight = dp(48)
             input.hint = if (rows > 1) "Escreva aqui…" else ""
@@ -796,22 +833,35 @@ class MainActivity : ComponentActivity() {
         fun choice(values: List<String>, selected: String): Spinner {
             val spinner = Spinner(this@MainActivity)
             spinner.setBackgroundResource(R.drawable.regnum_field)
+            val arrow = getDrawable(R.drawable.arrow)?.mutate()
+            arrow?.setTint(getColor(R.color.regnum_gold))
+            arrow?.setBounds(0, 0, dp(16), dp(16))
+            spinner.foreground = arrow
+            spinner.foregroundGravity = Gravity.END or Gravity.CENTER_VERTICAL
             spinner.options(values, selected)
-            spinner.minimumHeight = 110
+            spinner.minimumHeight = dp(52)
+            spinner.setPadding(dp(14), 0, dp(14), 0)
             fields.addView(spinner)
             return spinner
         }
 
 
-        fun photo(label: String, path: String): () -> String {
+        fun photo(label: String, path: String, fallback: (() -> android.graphics.Bitmap)? = null): () -> String {
             var file = path
 
             val preview = ImageView(this@MainActivity)
+            preview.scaleType = ImageView.ScaleType.CENTER_CROP
+            preview.setBackgroundResource(R.drawable.regnum_thumb)
+            preview.clipToOutline = true
             fields.addView(preview, -1, dp(160))
             image(preview, file)
             if (file.isBlank()) {
                 preview.isVisible = true
-                preview.setImageResource(R.drawable.immersive)
+                if (fallback != null) {
+                    preview.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                        if (file.isBlank()) preview.setImageBitmap(fallback())
+                    }
+                } else preview.setImageResource(R.drawable.immersive)
             }
             fields.button(label) {
                 picture = { file = it; image(preview, file) }
@@ -854,24 +904,44 @@ class MainActivity : ComponentActivity() {
         val name = input("Título da história", old?.title.orEmpty(), "Nome da obra",
             "Escolha o nome que identificará sua história na biblioteca.")
         var selected = old?.mode ?: presetMode ?: filter.ifBlank { AUTHOR }
-        form.note("Modo narrativo")
-        if (old == null && presetMode == null) {
-            form.note("Escolha quem conduz a história e quem controla os personagens.")
-            form.note("Autor\nA inteligência artificial atua como sua coautora, ajudando a desenvolver capítulos, personagens, diálogos e ideias. Só você decide quais sugestões se tornam oficiais.")
-            form.note("Narrador\nA inteligência artificial conduz a narrativa, desenvolve acontecimentos e interpreta os personagens. Ela desenvolve os acontecimentos a partir do contexto e das suas orientações.")
-
-            form.note("Imersivo\nVocê assume o papel de um personagem dentro da história. A IA conduz o mundo, os acontecimentos e os demais personagens. Somente você determina as ações, falas, pensamentos, sentimentos e decisões do seu personagem.")
+        form.note("Modo narrativo", heading = true)
+        if (old == null) {
             val row = LinearLayout(this)
             fields.addView(row)
-            modes.forEach { label ->
-
-                val button = row.button(label) {
-                    selected = label
-                    for (i in modes.indices) chip(row.getChildAt(i) as Button, modes[i] == selected)
-                }
-                chip(button, label == selected)
-                button.updateLayoutParams<LinearLayout.LayoutParams> { weight = 1f; width = 0 }
+            val description = TextView(this).apply {
+                textSize = 14f
+                setTextColor(getColor(R.color.regnum_muted))
+                setPadding(0, dp(12), 0, dp(8))
             }
+            fun selectMode(mode: String) {
+                selected = mode
+                for (index in modes.indices) row.getChildAt(index).isSelected = modes[index] == mode
+                description.text = when (mode) {
+                    AUTHOR -> "A IA ajuda a desenvolver a história. Você decide o que se torna oficial."
+                    NARRATOR -> "A IA conduz a narrativa e interpreta os personagens a partir das suas orientações."
+                    else -> "Você controla seu personagem. A IA interpreta o mundo e os demais personagens."
+                }
+            }
+            modes.forEach { mode ->
+                val button = ImageButton(this).apply {
+                    contentDescription = mode
+                    background = null
+                    setPadding(0, 0, 0, 0)
+                    setImageDrawable(storyHome.modeDrawable(mode))
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setOnClickListener { selectMode(mode) }
+                }
+                row.addView(button, LinearLayout.LayoutParams(0, dp(98), 1f).apply {
+                    if (mode != modes.last()) marginEnd = dp(8)
+                })
+            }
+            selectMode(selected)
+            fields.addView(description)
+            fields.addView(ImageView(this).apply {
+                setImageBitmap(storyHome.studioBook)
+                scaleType = ImageView.ScaleType.FIT_END
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
         } else form.note(selected)
         pages.add(fields.childCount)
         val genre = input("Gênero", old?.genre.orEmpty(), "Fantasia, romance ou mistério",
@@ -892,7 +962,7 @@ class MainActivity : ComponentActivity() {
         val universe = input("Fundamentos do universo", foundation?.text.orEmpty(), "Regras, cultura e história do mundo",
             "Estabeleça as regras e características do universo da história, incluindo sistemas de magia, tecnologia, culturas, sociedades, reinos, acontecimentos históricos e outras informações que a inteligência artificial deverá respeitar.", 4)
         pages.add(fields.childCount)
-        val cover = form.photo("Escolher capa", old?.cover.orEmpty())
+        val cover = form.photo("Escolher capa", old?.cover.orEmpty()) { storyHome.fallbackCover(selected) }
         form.note("Escolha uma imagem da galeria para identificar a obra na biblioteca.")
         pages.add(fields.childCount)
         val player = if (old == null) input("Nome do personagem jogável", "", "Nome do personagem",
@@ -900,7 +970,13 @@ class MainActivity : ComponentActivity() {
         val origin = if (old == null) input("Origem e motivações", "", "Passado e objetivos",
             "Descreva o que orienta seu personagem.", 3) else null
         pages.add(fields.childCount)
-        val review = TextView(this).apply { textSize = 18f; setTextColor(getColor(R.color.ink)) }
+        val review = TextView(this).apply {
+            textSize = 16f
+            setTextColor(getColor(R.color.regnum_text))
+            setLineSpacing(0f, 1.2f)
+            setBackgroundResource(R.drawable.regnum_card)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
         fields.addView(review)
         var page = 0
         fun display() {
@@ -908,15 +984,29 @@ class MainActivity : ComponentActivity() {
             for (i in 0 until pages.last()) fields.getChildAt(i).isVisible =
                 page < last && i in pages[page] until pages[page + 1]
             review.isVisible = page == last
-            review.text = "${name.text}\nModo $selected · ${genre.text}\n\n${opening.text}\n\n${summary.text}\n\n${style.text}\n\n${universe.text}" +
-                if (selected == IMMERSIVE) "\n\n${player?.text}\n${origin?.text}" else ""
+            val details = listOf("Modo $selected", genre.text.toString()).filter { it.isNotBlank() }.joinToString(" · ")
+            val values = listOf(name.text, details, opening.text, summary.text, style.text, universe.text)
+            val character = if (selected == IMMERSIVE) listOf(player?.text, origin?.text) else emptyList()
+            review.text = (values + character).filterNotNull().filter { it.isNotBlank() }.joinToString("\n\n")
             form.dialog.findViewById<TextView>(R.id.title).text =
                 listOf("Nova história", "Gênero e início", "Estilo e universo", "Capa", "Seu personagem", "Revisar história")[if (page == last) 5 else page]
             form.save.text = if (page == last) "Criar história" else "Continuar"
             (fields.parent as ScrollView).scrollTo(0, 0)
         }
         if (old == null) {
-            form.tools.button("Voltar") { if (page == 0) form.dialog.dismiss() else { page--; display() } }
+            fun previousPage() {
+                if (page == 0) form.dialog.dismiss()
+                else {
+                    page--
+                    display()
+                }
+            }
+            form.dialog.findViewById<View>(R.id.back).setOnClickListener { previousPage() }
+            form.dialog.setOnKeyListener { _, key, event ->
+                if (key != KeyEvent.KEYCODE_BACK || page == 0) return@setOnKeyListener false
+                if (event.action == KeyEvent.ACTION_UP) previousPage()
+                true
+            }
             display()
         } else {
             review.isVisible = false
@@ -1309,13 +1399,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun settings() {
-        val form = Form("Configurações")
-        form.note("Sua Coautora · Tom, ritmo e preferências")
+        val form = Form("Configurações da IA")
+        form.note("Sua Coautora", heading = true)
         val prefs = vm.preferences
-        form.fields.button("Atualizações") { updateOptions() }
-        form.fields.button("Dados e armazenamento") { backupOptions() }
-        form.fields.button("Chave da API do Gemini") { form.dialog.dismiss(); geminiKey() }
-        form.fields.button("Sobre") { read("IAParaHistorias", "Versão ${updates.version} · Biblioteca local e coautoria com IA") }
+        form.link("Chave da API do Gemini") { form.dialog.dismiss(); geminiKey() }
         val preference = form.field("Preferências de escrita", prefs.getString("writing", "").orEmpty(), 2)
         val reading = form.field("Tamanho da fonte (14 a 30)", prefs.getInt("font", 19).toString())
         reading.inputType = InputType.TYPE_CLASS_NUMBER
@@ -1326,7 +1413,7 @@ class MainActivity : ComponentActivity() {
         val models = GeminiModels.freeText.filter { it in prefs.getStringSet("directAvailable", GeminiModels.freeText.toSet()).orEmpty() }
         val choices = models.ifEmpty { GeminiModels.freeText }
         fun select(label: String, key: String): Spinner {
-            form.fields.addView(TextView(this).apply { text = label })
+            form.note(label, heading = true)
             val pref = if (key == "model") prefs.getString("directModel", null) else null
             val chosen = selectedModel(pref ?: prefs.getString(key, null))
             return if (chosen in choices) form.choice(choices, chosen) else form.choice(listOf("Escolha um modelo") + choices, "Escolha um modelo")
@@ -1339,6 +1426,10 @@ class MainActivity : ComponentActivity() {
         form.note("Usado na extração de memórias após turnos concluídos e na tarefa Memória da Coautora. A busca local funciona sem IA.")
         val limit = form.field("Contexto em caracteres", prefs.getInt("limit", 16000).toString())
         limit.inputType = InputType.TYPE_CLASS_NUMBER
+        form.note("Aplicativo", heading = true)
+        form.link("Atualizações") { updateOptions() }
+        form.link("Dados e armazenamento") { backupOptions() }
+        form.link("Sobre") { read("IAParaHistorias", "Versão ${updates.version} · Biblioteca local e coautoria com IA") }
         form.save.setOnClickListener {
             val count = length.text.toString().toIntOrNull()
             if (count == null || count !in 1..30000) {
