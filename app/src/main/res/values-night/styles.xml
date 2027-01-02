@@ -25,6 +25,11 @@
     <color name="regnum_button_end">#b73fc4</color>
     <color name="regnum_on_primary">#ffffff</color>
     <color name="regnum_nav">#140d2e</color>
+    <color name="regnum_gold">#e9c979</color>
+    <color name="regnum_paper">#fff3db</color>
+    <color name="regnum_paper_ink">#3a2a18</color>
+    <color name="regnum_paper_muted">#7a6a55</color>
+    <color name="regnum_field">#1d1240</color>
     <style name="Action" parent="android:style/Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">48dp</item>

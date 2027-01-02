@@ -7,13 +7,32 @@
             android:layout_height="wrap_content" android:maxLines="1" android:fontFamily="serif"
             android:textStyle="bold" android:textColor="@color/ink" android:textSize="25sp"/>
         <ImageButton android:id="@+id/menu" style="@style/Icon" android:src="@drawable/settings" android:contentDescription="Ajustes"/>
+        <LinearLayout android:id="@+id/homeBar" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical"
+            android:visibility="gone">
+            <ImageView android:layout_width="26dp" android:layout_height="26dp"
+                android:src="@drawable/ic_logo_libravelle" android:contentDescription="@null"/>
+            <TextView android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                android:layout_marginStart="8dp" android:fontFamily="serif" android:textStyle="bold"
+                android:textColor="@color/libra_gold" android:textSize="21sp" android:text="LibraVelle"/>
+            <ImageButton android:id="@+id/navGear" style="@style/Icon" android:src="@drawable/ic_gear"
+                android:contentDescription="Configurações do aplicativo"/>
+            <ImageButton android:id="@+id/navProfile" style="@style/Icon" android:src="@drawable/ic_profile"
+                android:contentDescription="Perfil"/>
+        </LinearLayout>
     </LinearLayout>
-    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line"/>
-    <ScrollView android:id="@+id/home" android:layout_width="match_parent" android:layout_height="0dp"
-        android:layout_weight="1" android:fillViewport="true" android:background="@drawable/regnum_bg">
-        <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="match_parent"
-            android:orientation="vertical" android:paddingVertical="24dp"/>
-    </ScrollView>
+    <View android:id="@+id/headerLine" android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line"/>
+    <FrameLayout android:id="@+id/homeWrap" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:layout_marginHorizontal="-24dp">
+        <br.com.iaparahistorias.LibraVelleCosmosView
+            android:layout_width="match_parent" android:layout_height="match_parent"/>
+        <ScrollView android:id="@+id/home" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:fillViewport="true">
+            <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="match_parent"
+                android:orientation="vertical" android:paddingStart="18dp" android:paddingEnd="18dp"
+                android:paddingTop="8dp" android:paddingBottom="24dp"/>
+        </ScrollView>
+    </FrameLayout>
     <HorizontalScrollView android:id="@+id/navigation" android:layout_width="match_parent"
         android:layout_height="wrap_content" android:scrollbars="none" android:layout_marginTop="10dp">
         <LinearLayout android:id="@+id/tabs" android:orientation="horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
@@ -21,7 +40,7 @@
     <ImageView android:id="@+id/banner" android:layout_width="match_parent" android:layout_height="116dp"
         android:scaleType="centerCrop" android:layout_marginTop="10dp" android:visibility="gone"/>
     <EditText android:id="@+id/filter" android:layout_width="match_parent" android:layout_height="48dp"
-        android:background="@drawable/field" android:paddingHorizontal="14dp" android:layout_marginVertical="8dp"
+        android:background="@drawable/regnum_field" android:paddingHorizontal="14dp" android:layout_marginVertical="8dp"
         android:singleLine="true" android:textSize="15sp"/>
     <TextView android:id="@+id/empty" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:textSize="18sp" android:gravity="center" android:paddingTop="48dp" android:textColor="@color/muted"/>
@@ -35,7 +54,7 @@
                 android:inputType="number" android:hint="Palavras" android:contentDescription="Tamanho da resposta em palavras"/>
         </LinearLayout>
         <EditText android:id="@+id/prompt" android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:background="@drawable/field" android:padding="12dp" android:minHeight="48dp"
+            android:background="@drawable/regnum_field" android:padding="12dp" android:minHeight="48dp"
             android:hint="Converse com a coautora…" android:maxLines="4" android:inputType="textMultiLine|textCapSentences"/>
     </LinearLayout>
     <TextView android:id="@+id/processing" android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -43,9 +62,22 @@
         android:accessibilityLiveRegion="polite" android:visibility="gone"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content">
         <Button android:id="@+id/continueStory" style="@style/Primary" android:layout_width="0dp"
-            android:layout_weight="1" android:layout_marginEnd="6dp" android:text="CONTINUAR"
+            android:layout_weight="1" android:layout_marginEnd="6dp" android:text="Continuar"
             android:visibility="gone"/>
         <Button android:id="@+id/action" style="@style/Primary" android:layout_width="0dp"
             android:layout_weight="1"/>
     </LinearLayout>
+    <View android:id="@+id/navDivider" android:layout_width="match_parent" android:layout_height="1dp"
+        android:background="@color/regnum_stroke" android:visibility="gone"/>
+    <FrameLayout android:id="@+id/navWrap" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginHorizontal="-24dp">
+        <ImageView android:id="@+id/homeArt" android:layout_width="match_parent" android:layout_height="112dp"
+            android:layout_gravity="bottom" android:scaleType="fitCenter" android:visibility="gone"
+            android:src="@drawable/libra_book_bottom" android:contentDescription="@null"/>
+        <View android:id="@+id/navScrim" android:layout_width="match_parent" android:layout_height="84dp"
+            android:layout_gravity="bottom" android:background="@drawable/libra_scrim" android:visibility="gone"/>
+        <LinearLayout android:id="@+id/regnumNav" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="bottom" android:orientation="horizontal" android:visibility="gone"
+            android:background="@color/regnum_nav" android:padding="4dp"/>
+    </FrameLayout>
 </LinearLayout>

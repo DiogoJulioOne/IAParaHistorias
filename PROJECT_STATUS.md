@@ -1,22 +1,37 @@
 # LibraVelle 4.0 · Fase 2B — Reformulação visual do Regnum Imaginationis (em andamento)
 
-Trabalho direto na `main` (sincronizada com o GitHub), sem commits/push. Guia: PDF `IAParaHistorias 4.0 — telas` (10 telas; esta etapa cobre a home do universo de histórias e os componentes reutilizáveis).
+Trabalho direto na `main` (sincronizada com o GitHub), sem commits/push. Guias: PDF `IAParaHistorias 4.0 — telas` (10 telas) e referência aprovada `LibraVelle_Home_Referencia` + kit visual (arco lunar, arte do mascote, livro com pena).
 
 ## Implementado
 
-- **Nova home do Regnum** (`setupHome()` em `MainActivity.kt`): saudação "O que vamos criar hoje?", chips de modo Autor/Narrador/Imersivo (abrem a biblioteca filtrada, mesmo comportamento dos antigos painéis), seção "Continue sua aventura" com card da história mais recente (capa/modo, "Modo · Capítulo N" via consulta Room existente; estado vazio "Crie sua primeira história" → formulário de nova história), botão "Criar no Estúdio" (abre `editBook(null)`, o fluxo de criação existente) e barra de navegação inferior Início/Biblioteca/Estúdio/Ajustes ligada a destinos já existentes (`goHome()`/`library("")`/`editBook(null)`/`settings()`).
-- **Sistema de componentes reutilizáveis**: cores `regnum_*` definidas em `values/styles.xml` (Pergaminho) e `values-night/styles.xml` (Sombrio) — paleta cósmica roxa do mockup no tema escuro (`#241745` painéis, `#8B3EF0` ação, `#FFF5FF` texto) e equivalentes pergaminho no tema claro; drawables XML `regnum_bg` (gradiente de fundo), `regnum_chip`, `regnum_card`, `regnum_button`, `regnum_thumb` e ícones vetoriais `ic_nav_*`, todos resolvidos por tema via `@color`.
-- **Preservado**: motor narrativo, bancos, memória, Gemini, atualizador; tela inicial LibraVelle intacta; entrada "Chave da API do Gemini" movida para Configurações (botão "Conectar Gemini" removido da home).
+- **Nova Home do LibraVelle** (referência aprovada, `setupHome()`): cabeçalho com logo `ic_logo_libravelle` + engrenagem (configurações gerais) + avatar de perfil; arte superior `libra_hero` (mascote); saudação "O que vamos criar hoje?"; **3 cards de modo com estado de seleção** (`selectedMode`, toque seleciona sem navegar); card "Continue sua aventura" com capa/título/"Modo · Capítulo N" + barra de progresso; botão "✦ Criar no Estúdio" que abre `editBook(null)` **com o modo pré-selecionado** (sem repetir seleção de modo); arte inferior `libra_book_bottom` atrás da nav com scrim (`libra_scrim`).
+- **Navegação inferior com 4 itens**: Início / Biblioteca / Estúdio / **IA** (acesso próprio às configurações de IA — engrenagem do cabeçalho segue para ajustes gerais). Ícones PNG do kit (`nav_ic_*`); estado ativo por tela.
+- **Fundo cósmico**: `LibraVelleCosmosView` (Canvas: estrelas, anéis, constelações) sobre gradiente noturno `libra_night_bg` (`#0E081C`, paleta fixa da referência) — aplicado na home nos **dois temas** para reproduzir a referência aprovada; telas internas (biblioteca, livro, memória) mantêm o tema Pergaminho/Sombrio normalmente.
+- **Navegação inferior compartilhada** (`regnumNav` em `main.xml` + `buildNav()`/`updateNav()`): Início/Biblioteca/Estúdio/Ajustes com ícones vetoriais e estado ativo; visível em home, biblioteca e "Meu universo" (aba MEMORY), como nas referências. `goHome()` permite retornar à home de qualquer ponto.
+- **Sistema de componentes reutilizáveis**: cores `regnum_*` em `values/` e `values-night/` — paleta cósmica roxa no Sombrio (`#241745` painéis, `#8B3EF0` ação, `#FFF5FF` texto, `#E9C979` dourado) e equivalentes pergaminho no tema claro; drawables XML `regnum_bg`, `regnum_chip`, `regnum_chip_active`, `regnum_card`, `regnum_paper_card` (capítulos em "papel" creme, como no mockup P4), `regnum_button`, `regnum_field`, `regnum_thumb`, `regnum_ornament` e ícones `ic_nav_*`/`ic_ornament_diamond`.
+- **Listas e cartões** (`card.xml` + binding): cards arredondados com filete, capa em miniatura arredondada, hierarquia título/subtítulo/corpo; capítulos exibidos em cartão creme com tinta própria; bolhas de chat preservadas.
+- **Diálogos** (`Form` + `editor.xml`): botão salvar em gradiente violeta, campos `regnum_field`, linhas de ação em `regnum_card`, spinners com mesmo campo — beneficia Estúdio (nova história), ficha, capítulo e Ajustes.
+- **Rótulos alinhados ao mockup**: "Minha biblioteca" (era "Minhas histórias"), "Meu universo" (aba MEMORY), "Sua Coautora · Tom, ritmo e preferências" no topo de Ajustes, botão "+ Nova história" em destaque na biblioteca.
+- **Ajustes como tela cheia (P9)**: `openSettingsPage()`/`closePage()` reutilizam o container `choices` da home — cartão "Sua Coautora" + linhas em `regnum_card` com chevron dourado (Aparência, Leitura, Respostas, Dados, Atualizações, Chave Gemini, Avançado, Sobre), cada uma abrindo o fluxo existente (diálogos de tema/fonte/palavras, `backupOptions`, `updateOptions`, `geminiKey`, `settings()`, `read()`). Botão voltar e ícone de menu fecham a página; nav inferior fica visível com "Ajustes" ativo.
+- **Chat (P5)**: título da aba Conversa passa a exibir o título da obra; falas da IA exibem "Narrador"/"Coautora" (o modelo cru, ex.: "gemini-2.5-flash", não aparece mais) e falas do usuário "Você"; linha de metadados oculta em falas de chat; botão "Continuar".
+- **Biblioteca (P1)**: subtítulo dos livros "Modo · Gênero" (sem data nem prefixo); botão "Configurações" por cartão ocultado (funcionalidade preservada via pressionar-e-segurar e menu de opções).
+- **Preservado**: motor narrativo, Room, memória, Gemini, atualizador, temas Pergaminho/Sombrio, tela LibraVelle. Entrada da chave Gemini agora em Ajustes.
 
 ## Validação
 
-- `assembleDebug` e `assembleRelease` aprovados; testes unitários 32/32.
-- Sem validação visual/emulador (restrição do proprietário) e sem testes instrumentados nesta etapa.
+- `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease`, `testDebugUnitTest` aprovados (32/32, 0 falhas).
+- `NarrativeTest.themesAndNavigation` atualizado duas vezes: seletor posicional migrado dos painéis antigos → chips → **item "Biblioteca" da `regnumNav`** (asserções de navegação inalteradas: home → biblioteca → voltar).
+- **Validação no emulador (Pixel_6, Android 15)**: nova home verificada por uiautomator — logo/cabeçalho, 3 cards de modo, "Continue sua aventura" ("Narrador · Capítulo 3" após restaurar banco de teste), "✦ Criar no Estúdio", nav Início/Biblioteca/Estúdio/IA; página de Ajustes e biblioteca nos dois temas; pixel sampling confirma gradiente noturno e acentos dourados/violeta da referência. Capturas em `regnum-shots/`.
+- Corrigido ANR de primeira execução (`offerGeminiKey` chamava `AlertDialog.show()` dentro de `onCreate`) — diálogo adiado via `post {}`.
+- `recreate()` ao trocar de tema volta à home (estado de página não persiste — comportamento já existente).
 
-## Pendente
+## Pendente (exigem funcionalidade nova — fora do escopo)
 
-- Demais telas do PDF (biblioteca, estúdio, ficha, capítulo, narrador, imersivo, universo, inspiração, ajustes) — fases posteriores.
-- Validação visual nos dois temas e em aparelho físico.
+- P2 "Estúdio de Criação" conversacional (abas Herói/Mundo/Sinopse, "Ver fichas criadas") — hoje é o wizard `editBook` restilizado.
+- P6 botões de escolha na cena imersiva — não existe mecanismo de quick-replies.
+- P8 tela "Inspiração" dedicada — hoje só a preferência de escrita em Ajustes.
+- P7 "Meu universo" com abas por tipo (Personagens/Reinos/Regras/Linha do tempo) — hoje filtra por status de aprovação; cards já no padrão visual.
+- Validação em aparelho físico e ajustes finos de espaçamento.
 
 ---
 

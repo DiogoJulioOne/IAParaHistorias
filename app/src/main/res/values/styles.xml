@@ -25,6 +25,20 @@
     <color name="regnum_button_end">#8f3b2c</color>
     <color name="regnum_on_primary">#fff1d2</color>
     <color name="regnum_nav">#e9d3a4</color>
+    <color name="regnum_gold">#8a6a33</color>
+    <color name="regnum_paper">#f8ecd0</color>
+    <color name="regnum_paper_ink">#3a2a18</color>
+    <color name="regnum_paper_muted">#7a6a55</color>
+    <color name="regnum_field">#fbf0d2</color>
+    <color name="libra_night">#0e081c</color>
+    <color name="libra_card">#e61e1336</color>
+    <color name="libra_card_selected">#2d1b4e</color>
+    <color name="libra_border">#5a3e85</color>
+    <color name="libra_text">#ffffff</color>
+    <color name="libra_button_start">#7b2ff7</color>
+    <color name="libra_button_end">#b44cff</color>
+    <color name="libra_nav">#160e28</color>
+    <color name="libra_scrim">#cc0e081c</color>
     <style name="Action" parent="android:style/Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">48dp</item>
