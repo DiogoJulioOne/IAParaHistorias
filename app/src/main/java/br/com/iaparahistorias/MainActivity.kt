@@ -227,7 +227,7 @@ class MainActivity : ComponentActivity() {
         tabs.removeAllViews()
         val title = findViewById<TextView>(R.id.title)
         title.text = when {
-            home -> "IAParaHistorias"
+            home -> "LibraVelle"
             next == null -> "Minhas histórias"
             tab == CHAT -> if (next.mode == AUTHOR) "Coautora" else "Modo ${next.mode}"
             tab == MEMORY -> "Memória narrativa"
