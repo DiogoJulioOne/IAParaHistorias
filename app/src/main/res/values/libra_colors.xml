@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="libra_gold">#e8c877</color>
+    <color name="libra_gold_dim">#c9a24b</color>
+    <color name="libra_ink">#f4ead8</color>
+    <color name="libra_muted">#c9b8d9</color>
+    <color name="libra_deep">#1c0f33</color>
+    <color name="libra_brand">#efd4b4</color>
+    <color name="libra_cream">#fef1a8</color>
+    <color name="libra_lavender">#efe1ff</color>
+</resources>

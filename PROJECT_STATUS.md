@@ -1,3 +1,58 @@
+# LibraVelle 4.0 · Fase 2A — Tela inicial e seleção de universos
+
+Branch `fase-1a-4.0`. Nome oficial do aplicativo alterado para **LibraVelle** (`android:label` e título da home do universo de histórias). `applicationId`, namespaces, assinatura, repositório, bancos de dados e preferências preservados; `versionName`/`versionCode` inalterados.
+
+## Implementado
+
+- **`UniverseActivity`**: nova activity launcher (`MAIN`/`LAUNCHER`) com tema próprio `LibraVelle`. Fundo cósmico estático desenhado em Canvas por `LibraVelleCosmosView` (estrelas, constelações, anéis astrológicos, gradientes de névoa — arquivo fornecido pelo proprietário, pacote ajustado, sem animações nem dependências). Cabeçalho com ícone vetorial dourado de livro aberto (`libra_book_icon`) acima do nome "LibraVelle". Dois cards empilhados com ~70% da largura da tela: ilustração em proporção exata no topo e área roxa própria com título e subtítulo oficiais abaixo, dentro da moldura arredondada com filete dourado.
+- **Card esquerdo — Templum Sapientiae** ("Descubra novos mundos."): abre `MagicLibraryActivity`, entrada independente da Biblioteca Mágica preparada para as próximas fases (tela provisória na mesma identidade visual, sem funcionalidades antecipadas).
+- **Card direito — Regnum Imaginationis** ("Dê vida à sua imaginação."): abre `MainActivity`, o sistema de criação de histórias existente, sem alterações funcionais. O botão voltar retorna à seleção de universos (fluxo natural da pilha de activities).
+- **Imagens oficiais**: `templum_sapientiae.webp` e `regnum_imaginationis.webp` do pacote `LibraVelle_Imagens.zip`, otimizadas para 1024×1365 WebP (~550 KB no total) em `drawable-nodpi`, exibidas em proporção exata (`adjustViewBounds`, sem corte nem distorção) no topo do card; títulos e subtítulos oficiais em área roxa dedicada abaixo da ilustração, com `autoSizeTextType` para não cortar em telas menores.
+- **Navegação preservada**: `MainActivity` perdeu apenas o intent-filter de launcher; notificações do atualizador e demais fluxos explícitos continuam funcionando. Histórias, capítulos, memórias, configurações e credenciais intactos.
+
+## Validação
+
+- **Testes instrumentados (`Pixel_6`, Android 15)**: 87 aprovados, 0 falhas — incluindo 4 novos em `UniverseNavigationTest` (textos e ajuste em tela pequena, entrada/saída dos dois universos, retorno à seleção).
+- **Testes unitários**: 32 aprovados, 0 falhas.
+- **Compilação**: `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease` aprovados.
+- **Lint (`lintDebug`)**: 0 erros; avisos no mesmo padrão já existente (textos fixos em layouts, convenção do projeto).
+- **Validação visual no emulador**: capturas da seleção, do universo Regnum e do placeholder Templum.
+
+## Pendente
+
+- Nome do arquivo de exportação JSON legado (`IAParaHistorias.json`) mantido por compatibilidade — avaliar renomear para LibraVelle em fase futura.
+- Ícone do aplicativo inalterado nesta fase (escopo do redesign posterior).
+- Validação em aparelho físico permanece pendente.
+
+---
+
+# IAParaHistorias 4.0 · Fase 1B — Infraestrutura de backup e restauração
+
+Branch `fase-1a-4.0` (sobre `50eb8eb`, Fase 1A). Infraestrutura apenas: nenhuma tela, nenhuma mudança de `versionName`/`versionCode`, nenhum esquema novo na Biblioteca Mágica.
+
+## Implementado
+
+- **Formato versionado `iapbackup` (`core/BackupManifest.kt`)**: manifesto JSON com `formatVersion`, data de criação, versão do app, escopos (`stories`, `magic-library`) e SHA-256 por entrada; limites de entradas/tamanho; rejeição de caminhos inseguros, duplicados e versões incompatíveis.
+- **Contêiner ZIP (`core/BackupArchive.kt`)**: `java.util.zip` puro, sem dependência nova; grava `manifest.json` primeiro; extração com validação de path traversal e limites; leitura do manifesto sem extrair o restante.
+- **Criptografia opcional (`core/BackupCipher.kt`)**: AES-256-GCM + PBKDF2 (JCA padrão); envelope `IAPB` com salt/IV; arquivo `.iapb` quando há senha.
+- **Orquestrador (`app/VersionedBackup.kt`)**: `create(dest, scopes, password)`, `inspect(file, password)` e `restore(file, password)`. Restauração valida manifesto e todos os checksums antes de tocar no banco, é aditiva (mesma semântica do `importBooks`), e remove todo o diretório de trabalho ao final. Escopo `magic-library` preparado via contrato `MagicLibraryBackup` (`magic-library/.../MagicLibraryBackup.kt`), sem esquema de produção inventado.
+- **Compatibilidade (`app/Backup.kt`)**: `export(uri)`/`restore(uri)` legados preservados; extraídos `exportPayload()`/`importPayload()` reutilizados pelo backup versionado — o JSON de histórias continua `version: 2`, idêntico ao export atual. Chave Gemini e token GitHub nunca entram no payload.
+
+## Validação
+
+- **Testes unitários**: 32 aprovados, 0 falhas (10 novos em `BackupInfrastructureTest`: manifesto, paths maliciosos, ZIP traversal, cifra, adulteração).
+- **Testes instrumentados (`Pixel_6`, Android 15)**: 83 aprovados, 0 falhas (8 novos em `VersionedBackupTest`: round-trip com imagens, corrupção, truncamento, versão incompatível, entrada ausente sem efeito colateral, senha, ausência de credenciais, plumbing do escopo mágico).
+- **Compilação**: `assembleDebug`, `assembleDebugAndroidTest`, `assembleRelease` aprovados nos três módulos.
+- **Lint (`lintDebug`)**: 0 erros, 86 avisos (mesmo patamar anterior).
+
+## Pendente
+
+- Nenhuma interface de backup foi criada (Fase 1B é infraestrutura).
+- Implementação real de `MagicLibraryBackup` aguarda o esquema de produção da Biblioteca Mágica.
+- Validação em aparelho físico permanece pendente.
+
+---
+
 # IAParaHistorias 3.3.2 · Atualizador sem versão obsoleta
 
 Versão 3.3.2, código 23, pacote `br.com.iaparahistorias`. Correção restrita ao sistema de atualização; arquitetura, memórias, resumos, temas, credenciais e certificado de assinatura preservados.

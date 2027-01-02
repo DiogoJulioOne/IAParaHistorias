@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root" android:layout_width="match_parent" android:layout_height="match_parent">
+
+    <br.com.iaparahistorias.LibraVelleCosmosView
+        android:layout_width="match_parent" android:layout_height="match_parent"/>
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="match_parent"
+        android:fillViewport="true" android:scrollbars="none">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:gravity="center_horizontal|center_vertical"
+            android:paddingHorizontal="16dp" android:paddingTop="30dp" android:paddingBottom="24dp">
+
+            <ImageView android:layout_width="46dp" android:layout_height="46dp"
+                android:src="@drawable/libra_book_icon"
+                android:contentDescription="Livro aberto"/>
+            <TextView android:id="@+id/brand" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="6dp" android:text="LibraVelle" android:textColor="@color/libra_brand"
+                android:textSize="30sp" android:fontFamily="serif" android:textStyle="bold" android:letterSpacing="0.08"/>
+
+            <LinearLayout android:id="@+id/cardTemplum" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginHorizontal="46dp" android:layout_marginTop="26dp"
+                android:orientation="vertical" android:background="@drawable/libra_card" android:padding="3dp"
+                android:clickable="true" android:focusable="true" android:contentDescription="Templum Sapientiae">
+                <ImageView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:adjustViewBounds="true" android:background="@drawable/libra_image_top"
+                    android:clipToOutline="true" android:scaleType="fitCenter"
+                    android:src="@drawable/templum_sapientiae"
+                    android:contentDescription="Biblioteca gótica com livros flutuantes"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:gravity="center_horizontal"
+                    android:background="@drawable/libra_text_panel" android:paddingHorizontal="12dp"
+                    android:paddingTop="10dp" android:paddingBottom="12dp">
+                    <TextView android:id="@+id/templumTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:gravity="center" android:maxLines="2"
+                        android:fontFamily="serif" android:textStyle="bold" android:textColor="@color/libra_cream"
+                        android:textSize="20sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp"
+                        android:autoSizeMaxTextSize="20sp" android:text="Templum Sapientiae"/>
+                    <TextView android:id="@+id/templumSubtitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp" android:gravity="center" android:maxLines="2"
+                        android:fontFamily="serif" android:textColor="@color/libra_lavender" android:textSize="13sp"
+                        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp" android:text="Descubra novos mundos."/>
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout android:id="@+id/cardRegnum" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginHorizontal="46dp" android:layout_marginTop="22dp" android:layout_marginBottom="8dp"
+                android:orientation="vertical" android:background="@drawable/libra_card" android:padding="3dp"
+                android:clickable="true" android:focusable="true" android:contentDescription="Regnum Imaginationis">
+                <ImageView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:adjustViewBounds="true" android:background="@drawable/libra_image_top"
+                    android:clipToOutline="true" android:scaleType="fitCenter"
+                    android:src="@drawable/regnum_imaginationis"
+                    android:contentDescription="Livro mágico aberto com castelo e dragão"/>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:gravity="center_horizontal"
+                    android:background="@drawable/libra_text_panel" android:paddingHorizontal="12dp"
+                    android:paddingTop="10dp" android:paddingBottom="12dp">
+                    <TextView android:id="@+id/regnumTitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:gravity="center" android:maxLines="2"
+                        android:fontFamily="serif" android:textStyle="bold" android:textColor="@color/libra_cream"
+                        android:textSize="20sp" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="12sp"
+                        android:autoSizeMaxTextSize="20sp" android:text="Regnum Imaginationis"/>
+                    <TextView android:id="@+id/regnumSubtitle" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp" android:gravity="center" android:maxLines="2"
+                        android:fontFamily="serif" android:textColor="@color/libra_lavender" android:textSize="13sp"
+                        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp"
+                        android:autoSizeMaxTextSize="13sp" android:text="Dê vida à sua imaginação."/>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+</FrameLayout>

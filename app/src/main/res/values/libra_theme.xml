@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LibraVelle" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/libra_gold</item>
+        <item name="android:windowBackground">@drawable/libra_background</item>
+        <item name="android:navigationBarColor">@color/libra_deep</item>
+        <item name="android:statusBarColor">@color/libra_deep</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">@color/libra_ink</item>
+    </style>
+</resources>

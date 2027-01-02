@@ -42,7 +42,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
     private val store: ApiKeyStore, private val historyName: String = UPDATE_HISTORY_PREFS,
     private val installedPackage: () -> PackageInfo = { app.packageManager.getPackageInfo(app.packageName, 0) }
 ) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app, GitHubUpdates(), ApiKeyStore(app, "github_updates_v1"))
+    constructor(app: Application) : this(app, GitHubUpdates(), app.updateCredentials())
     private val history = app.getSharedPreferences(historyName, Context.MODE_PRIVATE)
     private val isProduction get() = historyName == UPDATE_HISTORY_PREFS
     val lastCheck: String get() {
@@ -51,7 +51,7 @@ class UpdateManager internal constructor(app: Application, private val github: G
         val date = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(time))
         return "$date · ${history.getString("result", "")}"
     }
-    private val folder = File(app.cacheDir, "updates")
+    private val folder = app.updateCache()
     private val apk = File(folder, "update.apk")
     val version: String get() = installedPackage().versionName.orEmpty()
     private fun installedCode() = PackageInfoCompat.getLongVersionCode(installedPackage())
@@ -307,7 +307,7 @@ class InstallResult : BroadcastReceiver() {
                 "Abra o aplicativo e tente instalar novamente."
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                File(context.cacheDir, "updates/update.apk").delete()
+                File(context.updateCache(), "update.apk").delete()
                 UpdateNotifications.cancel(context)
                 "Atualização instalada."
             }

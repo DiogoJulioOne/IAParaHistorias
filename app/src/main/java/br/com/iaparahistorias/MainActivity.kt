@@ -20,7 +20,6 @@ import androidx.recyclerview.widget.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import org.json.JSONObject
-import java.io.File
 import java.text.DateFormat
 import java.util.*
 
@@ -41,7 +40,7 @@ class MainActivity : ComponentActivity() {
     private var picture: ((String) -> Unit)? = null
     private val picker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
-            val target = File(filesDir, UUID.randomUUID().toString())
+            val target = newPrivateFile()
             try {
                 contentResolver.openInputStream(uri)!!.use { input ->
                     target.outputStream().use { input.copyTo(it) }
@@ -63,7 +62,7 @@ class MainActivity : ComponentActivity() {
 
     override fun attachBaseContext(base: Context) {
         val config = Configuration(base.resources.configuration)
-        val night = base.getSharedPreferences("configuracao", 0).getBoolean("dark", false)
+        val night = base.appSettings().getBoolean("dark", false)
         config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
             if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
         super.attachBaseContext(base.createConfigurationContext(config))
@@ -228,7 +227,7 @@ class MainActivity : ComponentActivity() {
         tabs.removeAllViews()
         val title = findViewById<TextView>(R.id.title)
         title.text = when {
-            home -> "IAParaHistorias"
+            home -> "LibraVelle"
             next == null -> "Minhas histórias"
             tab == CHAT -> if (next.mode == AUTHOR) "Coautora" else "Modo ${next.mode}"
             tab == MEMORY -> "Memória narrativa"

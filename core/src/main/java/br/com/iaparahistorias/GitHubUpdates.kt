@@ -17,13 +17,13 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-internal class UpdateError(
+class UpdateError(
     message: String,
     val authentication: Boolean = false,
     val retryAt: Long = 0L
 ) : IOException(message)
 
-internal data class Release(
+data class Release(
     val name: String,
     val code: Int,
     val notes: String,
@@ -32,7 +32,7 @@ internal data class Release(
     val digest: String
 )
 
-internal class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Builder()
+class GitHubUpdates(private val client: OkHttpClient = OkHttpClient.Builder()
     .followRedirects(false)
     .callTimeout(3, TimeUnit.MINUTES)
     .readTimeout(30, TimeUnit.SECONDS)

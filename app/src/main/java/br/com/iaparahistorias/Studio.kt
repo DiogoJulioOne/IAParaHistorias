@@ -3,7 +3,6 @@ package br.com.iaparahistorias
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.room.Room
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
@@ -16,8 +15,7 @@ internal data class GenerationTiming(
 )
 
 class Studio internal constructor(app: Application, val db: Library, provider: AIProvider) : AndroidViewModel(app) {
-    constructor(app: Application) : this(app, Room.databaseBuilder(app, Stories::class.java, "literatura.db")
-        .addMigrations(migration, continuityMigration, openingMigration, memoryMigration, embeddingMigration, summaryMigration).build())
+    constructor(app: Application) : this(app, StoryDatabase.open(app))
 
     private constructor(app: Application, room: Stories) :
         this(app, room.library(), GeminiProvider(ApiKeyStore(app)::read)) {
@@ -39,7 +37,7 @@ class Studio internal constructor(app: Application, val db: Library, provider: A
         return selectedModel(preference)
     }
     val books = db.books().stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val preferences = app.getSharedPreferences("configuracao", 0)
+    val preferences = app.appSettings()
     val lastContext = mutableMapOf<Long, String>()
     internal val timings = mutableMapOf<Long, GenerationTiming>()
     val running = MutableStateFlow(false)
