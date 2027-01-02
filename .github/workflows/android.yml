@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'app/**'
+      - 'core/**'
+      - 'magic-library/**'
       - 'gradle/**'
       - 'gradlew'
       - '*.gradle.kts'
