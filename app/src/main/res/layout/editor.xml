@@ -16,5 +16,7 @@
     <HorizontalScrollView android:layout_width="match_parent" android:layout_height="wrap_content">
         <LinearLayout android:id="@+id/tools" android:orientation="horizontal" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
     </HorizontalScrollView>
-    <Button android:id="@+id/action" style="@style/Primary" android:text="Salvar" android:layout_height="54dp" android:fontFamily="sans"/>
+    <Button android:id="@+id/action" style="@style/Primary" android:text="Salvar"/>
+    <LinearLayout android:id="@+id/regnumNav" android:layout_width="match_parent" android:layout_height="72dp"
+        android:orientation="horizontal" android:visibility="gone" android:gravity="center_vertical"/>
 </LinearLayout>

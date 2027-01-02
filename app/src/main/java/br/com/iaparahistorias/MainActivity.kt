@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
         findViewById<View>(R.id.back).setOnClickListener { onBackPressedDispatcher.onBackPressed() }
         query.doAfterTextChanged { render() }
         setupHome()
-        buildNav()
+        buildNav(findViewById(R.id.regnumNav))
         if (state == null) offerGeminiKey()
         words.setText(vm.responseWords.toString())
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -151,6 +151,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        navigationDialogs.values.toList().forEach { it.dismiss() }
+        navigationDialogs.clear()
+        super.onDestroy()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("home", home)
@@ -160,6 +166,7 @@ class MainActivity : ComponentActivity() {
         outState.putString("tab", section)
     }
 
+    private val navigationDialogs = mutableMapOf<String, Dialog>()
     private var homeMode = AUTHOR
     private val storyHome by lazy {
         StoryHomeView(
@@ -184,8 +191,7 @@ class MainActivity : ComponentActivity() {
         navigate(null)
     }
 
-    private fun buildNav() {
-        val nav = findViewById<LinearLayout>(R.id.regnumNav)
+    private fun buildNav(nav: LinearLayout, source: Dialog? = null) {
         fun navItem(key: String, label: String, run: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -194,7 +200,11 @@ class MainActivity : ComponentActivity() {
                 isFocusable = true
                 tag = key
                 contentDescription = label
-                setOnClickListener { run() }
+                setOnClickListener {
+                    if (source != null && isSelected) return@setOnClickListener
+                    source?.hide()
+                    run()
+                }
             }
             item.addView(ImageView(this).apply {
                 setImageBitmap(storyHome.navigationIcon(nav.childCount))
@@ -207,7 +217,7 @@ class MainActivity : ComponentActivity() {
                 setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
                 setPadding(0, dp(4), 0, 0)
             })
-            nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
+            nav.addView(item, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         }
         navItem("home", "Início") { goHome() }
         navItem("library", "Biblioteca") { library("") }
@@ -215,8 +225,7 @@ class MainActivity : ComponentActivity() {
         navItem("settings", "IA") { settings() }
     }
 
-    private fun updateNav(visible: Boolean, active: String?) {
-        val nav = findViewById<LinearLayout>(R.id.regnumNav)
+    private fun updateNav(nav: LinearLayout, visible: Boolean, active: String?) {
         nav.isVisible = visible
         if (!visible) return
         val illustrated = active == "home"
@@ -230,8 +239,9 @@ class MainActivity : ComponentActivity() {
         else nav.setBackgroundResource(R.drawable.regnum_nav)
         for (i in 0 until nav.childCount) {
             val item = nav.getChildAt(i) as LinearLayout
-            item.updateLayoutParams { height = ViewGroup.LayoutParams.MATCH_PARENT }
             item.isSelected = item.tag == active
+            if (item.isSelected && !illustrated) item.setBackgroundResource(R.drawable.regnum_nav_selected)
+            else item.background = null
             val tint = getColor(if (item.isSelected) R.color.regnum_gold else R.color.regnum_muted)
             val icon = item.getChildAt(0) as ImageView
             val label = item.getChildAt(1) as TextView
@@ -434,7 +444,7 @@ class MainActivity : ComponentActivity() {
         icon.setColorFilter(getColor(R.color.libra_gold))
         findViewById<ImageButton>(R.id.back).setColorFilter(getColor(R.color.libra_gold))
         findViewById<View>(R.id.home).isVisible = home
-        updateNav(home || next == null || tab == MEMORY, when {
+        updateNav(findViewById(R.id.regnumNav), home || next == null || tab == MEMORY, when {
             page != null -> "settings"
             home -> "home"
             next == null -> "library"
@@ -587,6 +597,14 @@ class MainActivity : ComponentActivity() {
             if (book != null && section == CHAT && results.isNotEmpty()) list.scrollToPosition(results.lastIndex)
         }
     }
+    private fun Button.primaryLabel(label: String) {
+        val decorated = android.text.SpannableString("✦  $label")
+        decorated.setSpan(android.text.style.ForegroundColorSpan(getColor(R.color.regnum_gold)),
+            0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text = decorated
+        contentDescription = label
+    }
+
     private fun updateAction() {
         val current = book
         val busy = vm.running.value
@@ -594,25 +612,21 @@ class MainActivity : ComponentActivity() {
         val continueButton = findViewById<Button>(R.id.continueStory)
         continueButton.isVisible = chatting
         continueButton.isEnabled = !busy
+        continueButton.alpha = if (busy) 0.5f else 1f
         val processing = findViewById<TextView>(R.id.processing)
         processing.isVisible = chatting && busy
         processing.text = "A IA está elaborando a resposta…"
+        continueButton.primaryLabel("Continuar")
         continueButton.setOnClickListener {
             if (current == null || vm.running.value || wordCount() == null) return@setOnClickListener
             val viewer = if (current.mode == IMMERSIVE) perspective.ifBlank { PUBLIC } else ""
             vm.continueStory(current, viewer)
         }
         action.isVisible = !home
-        if (current == null) {
-            action.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
-            action.setBackgroundResource(R.drawable.regnum_button)
-            action.setTextColor(getColor(R.color.regnum_on_primary))
-        } else {
-            action.setBackgroundResource(R.drawable.primary)
-            action.setTextColor(getColor(R.color.on_action))
-        }
-        action.text = when {
-            current == null -> "+ Nova história"
+        action.setBackgroundResource(if (busy && chatting) R.drawable.regnum_chip else R.drawable.regnum_button)
+        action.setTextColor(getColor(if (busy && chatting) R.color.regnum_gold else R.color.regnum_on_primary))
+        val label = when {
+            current == null -> "Nova história"
             section == MEMORY -> "+ Novo registro"
             section == CHAPTER -> "+ Novo capítulo"
             section == SCENE -> "+ Nova cena"
@@ -620,6 +634,10 @@ class MainActivity : ComponentActivity() {
             busy -> "Cancelar geração"
             else -> "Enviar"
         }
+        if (busy && chatting) {
+            action.text = label
+            action.contentDescription = label
+        } else action.primaryLabel(label)
         action.setOnClickListener {
             when {
                 current == null -> editBook(null)
@@ -744,7 +762,7 @@ class MainActivity : ComponentActivity() {
         button.text = label
         button.isAllCaps = false
         button.setTextColor(getColor(R.color.regnum_text))
-        button.setBackgroundResource(R.drawable.regnum_card)
+        button.setBackgroundResource(R.drawable.regnum_chip)
         button.textSize = 15f
         button.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
         button.minimumHeight = dp(48)
@@ -757,7 +775,7 @@ class MainActivity : ComponentActivity() {
         return button
     }
 
-    private inner class Form(label: String) {
+    private inner class Form(label: String, destination: String? = null) {
         val dialog = Dialog(this@MainActivity, R.style.App)
         var onClose: () -> Unit = {}
         val fields: LinearLayout
@@ -772,9 +790,12 @@ class MainActivity : ComponentActivity() {
             fields = dialog.findViewById(R.id.fields)
             tools = dialog.findViewById(R.id.tools)
             save = dialog.findViewById(R.id.action)
-            save.setBackgroundResource(R.drawable.regnum_button)
-            save.setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
-            save.setTextColor(getColor(R.color.regnum_on_primary))
+            if (destination != null) {
+                navigationDialogs[destination] = dialog
+                val nav = dialog.findViewById<LinearLayout>(R.id.regnumNav)
+                buildNav(nav, dialog)
+                updateNav(nav, true, destination)
+            }
             val panel = fields.parent.parent as View
             val padding = panel.paddingTop
             ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
@@ -785,7 +806,11 @@ class MainActivity : ComponentActivity() {
             dialog.show()
             dialog.window?.setLayout(-1, -1)
             ViewCompat.requestApplyInsets(panel)
-            dialog.setOnDismissListener { picture = null; onClose() }
+            dialog.setOnDismissListener {
+                if (destination != null) navigationDialogs.remove(destination, dialog)
+                picture = null
+                onClose()
+            }
         }
 
         fun note(value: String, heading: Boolean = false) {
@@ -885,6 +910,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun editBook(old: Book?, presetMode: String? = null) {
+        if (old == null) navigationDialogs["studio"]?.let { it.show(); return }
         lifecycleScope.launch {
             val foundation = old?.let { vm.db.related(it.id, WORLD, "Fundamentos").firstOrNull() }
             bookForm(old, foundation, presetMode)
@@ -892,7 +918,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun bookForm(old: Book?, foundation: Entry?, presetMode: String? = null) {
-        val form = Form(if (old == null) "Nova história" else "Detalhes da história")
+        val form = if (old == null) Form("Nova história", "studio") else Form("Detalhes da história")
         val fields = form.fields
         val pages = mutableListOf(0)
         fun input(title: String, value: String, hint: String, explanation: String, rows: Int = 1): EditText {
@@ -990,7 +1016,7 @@ class MainActivity : ComponentActivity() {
             review.text = (values + character).filterNotNull().filter { it.isNotBlank() }.joinToString("\n\n")
             form.dialog.findViewById<TextView>(R.id.title).text =
                 listOf("Nova história", "Gênero e início", "Estilo e universo", "Capa", "Seu personagem", "Revisar história")[if (page == last) 5 else page]
-            form.save.text = if (page == last) "Criar história" else "Continuar"
+            form.save.primaryLabel(if (page == last) "Criar história" else "Continuar")
             (fields.parent as ScrollView).scrollTo(0, 0)
         }
         if (old == null) {
@@ -1276,9 +1302,8 @@ class MainActivity : ComponentActivity() {
         val status = label("", 15f, R.color.muted).apply { isVisible = false }
         panel.addView(status, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         val accept = panel.button("Atualizar agora") { updates.download(automatic = true) }.apply {
-            setBackgroundResource(R.drawable.primary)
-            setTextColor(getColor(R.color.on_action))
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setBackgroundResource(R.drawable.regnum_button)
+            setTextColor(getColor(R.color.regnum_on_primary))
         }
         val later = panel.button("Mais tarde") {
             if (updates.state.value.progress != null) updates.cancelDownload()
@@ -1399,7 +1424,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun settings() {
-        val form = Form("Configurações da IA")
+        navigationDialogs["settings"]?.let { it.show(); return }
+        val form = Form("Configurações da IA", "settings")
+        form.save.primaryLabel("Salvar")
         form.note("Sua Coautora", heading = true)
         val prefs = vm.preferences
         form.link("Chave da API do Gemini") { form.dialog.dismiss(); geminiKey() }
