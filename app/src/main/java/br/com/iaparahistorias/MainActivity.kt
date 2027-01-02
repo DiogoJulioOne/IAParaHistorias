@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                 if (book?.id != current?.id) navigate(current, state?.getString("tab") ?: CHAT)
                 book = current
                 if (current == null) show(books)
-                
+                refreshContinue()
             }
         }
         lifecycleScope.launch { vm.running.collect { updateAction() } }
@@ -153,59 +153,162 @@ class MainActivity : ComponentActivity() {
         outState.putString("tab", section)
     }
 
+    private var continueCard: View? = null
+    private var continueTitle: TextView? = null
+    private var continueInfo: TextView? = null
+    private var continueCover: ImageView? = null
+
     private fun setupHome() {
         val choices = findViewById<LinearLayout>(R.id.choices)
-        val captions = listOf("Escreva livros\ne capítulos", "Conduza sua\nhistória", "Viva sua\naventura")
-        val images = listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)
-        modes.forEachIndexed { index, name ->
-            val panel = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(images[index])
-                isFocusable = true
-                setOnClickListener { library(name) }
-                setPadding(if (dark) dp(20) else 0, 0, dp(24), 0)
-            }
-            val label = TextView(this).apply {
-                text = if (dark || index == 0) "Modo $name" else "Modo\n$name"
+        choices.addView(TextView(this).apply {
+            text = "O que vamos criar hoje?"
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textSize = 30f
+            gravity = Gravity.CENTER
+            setTextColor(getColor(R.color.regnum_text))
+            setPadding(0, dp(64), 0, dp(24))
+        }, LinearLayout.LayoutParams(-1, -2))
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modes.forEach { name ->
+            chips.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+                text = name
+                isAllCaps = false
+                textSize = 14f
                 typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-                textSize = if (dark) 26f else 24f
-                setTextColor(getColor(R.color.ink))
-            }
-            val description = TextView(this).apply {
-                text = captions[index]
-                textSize = 17f
-                if (!dark) typeface = Typeface.SERIF
-                setTextColor(getColor(R.color.ink))
-            }
-            val content = LinearLayout(this).apply {
+                setTextColor(getColor(R.color.regnum_text))
+                minimumWidth = 0
+                minimumHeight = dp(44)
+                setPadding(dp(8), 0, dp(8), 0)
+                setBackgroundResource(R.drawable.regnum_chip)
+                setOnClickListener { library(name) }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                if (name != modes.last()) marginEnd = dp(8)
+            })
+        }
+        choices.addView(chips, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(28) })
+        choices.addView(TextView(this).apply {
+            text = "Continue sua aventura"
+            textSize = 13f
+            setTextColor(getColor(R.color.regnum_muted))
+            setPadding(dp(4), 0, 0, dp(10))
+        }, LinearLayout.LayoutParams(-1, -2))
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundResource(R.drawable.regnum_thumb)
+            clipToOutline = true
+        }
+        val title = TextView(this).apply {
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            textSize = 16f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.regnum_text))
+        }
+        val info = TextView(this).apply {
+            textSize = 13f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(getColor(R.color.regnum_muted))
+        }
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(title)
+            addView(info)
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.regnum_card)
+            setPadding(dp(12), dp(12), dp(16), dp(12))
+            isClickable = true
+            isFocusable = true
+        }
+        card.addView(cover, LinearLayout.LayoutParams(dp(64), dp(64)).apply { marginEnd = dp(12) })
+        card.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        choices.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
+        choices.addView(Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            text = "Criar no Estúdio"
+            isAllCaps = false
+            textSize = 16f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            setTextColor(getColor(R.color.regnum_on_primary))
+            minimumWidth = 0
+            minimumHeight = dp(52)
+            setBackgroundResource(R.drawable.regnum_button)
+            setOnClickListener { editBook(null) }
+        }, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(8) })
+        choices.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        choices.addView(View(this).apply { setBackgroundColor(getColor(R.color.regnum_stroke)) },
+            LinearLayout.LayoutParams(-1, 1))
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(getColor(R.color.regnum_nav))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        fun navItem(label: String, icon: Int, active: Boolean, run: () -> Unit) {
+            val tint = getColor(if (active) R.color.regnum_primary else R.color.regnum_muted)
+            val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                addView(label)
-                addView(description)
-                if (dark) addView(ImageView(this@MainActivity).apply { setImageResource(R.drawable.arrow) }, dp(25), dp(30))
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { run() }
             }
-            panel.addView(content)
-            if (!dark) panel.addView(ImageView(this).apply { setImageResource(R.drawable.arrow) }, dp(20), dp(22))
-            choices.addView(panel, LinearLayout.LayoutParams(-1, dp(160)).apply { bottomMargin = dp(16) })
-            panel.doOnLayout {
-                content.updateLayoutParams<LinearLayout.LayoutParams> {
-                    leftMargin = if (dark) 0 else (panel.width * .46f).toInt()
-                    width = if (dark) (panel.width * .61f).toInt() else (panel.width * .40f).toInt()
-                }
-                panel.updateLayoutParams<LinearLayout.LayoutParams> {
-                    height = maxOf(dp(150), (panel.width * .467f).toInt())
-                }
-                label.setAutoSizeTextTypeUniformWithConfiguration(16, 26, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-                label.maxLines = if (dark || index == 0) 1 else 2
-            }
+            item.addView(ImageView(this).apply {
+                setImageResource(icon)
+                imageTintList = android.content.res.ColorStateList.valueOf(tint)
+            }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            item.addView(TextView(this).apply {
+                text = label
+                textSize = 11f
+                setTextColor(tint)
+            })
+            nav.addView(item, LinearLayout.LayoutParams(0, -2, 1f))
         }
-        choices.button("Minha biblioteca") { library("") }.apply {
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            updateLayoutParams { width = -1 }
+        navItem("Início", R.drawable.ic_nav_home, true) { goHome() }
+        navItem("Biblioteca", R.drawable.ic_nav_library, false) { library("") }
+        navItem("Estúdio", R.drawable.ic_nav_studio, false) { editBook(null) }
+        navItem("Ajustes", R.drawable.ic_nav_settings, false) { settings() }
+        choices.addView(nav, LinearLayout.LayoutParams(-1, -2))
+        continueCard = card
+        continueTitle = title
+        continueInfo = info
+        continueCover = cover
+        refreshContinue()
+    }
+
+    private fun goHome() {
+        home = true
+        navigate(null)
+    }
+
+    private fun refreshContinue() {
+        val card = continueCard ?: return
+        val title = continueTitle ?: return
+        val info = continueInfo ?: return
+        val cover = continueCover ?: return
+        val latest = vm.books.value.firstOrNull()
+        cover.imageTintList = null
+        card.setOnClickListener { latest?.let { navigate(it) } ?: editBook(null) }
+        if (latest == null) {
+            title.text = "Crie sua primeira história"
+            info.text = "Escolha um modo para começar"
+            cover.isVisible = true
+            cover.setImageResource(R.drawable.ic_nav_library)
+            cover.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.regnum_muted))
+            return
         }
-        choices.button("Conectar Gemini") { geminiKey() }.apply {
-            typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            updateLayoutParams { width = -1 }
+        title.text = latest.title
+        info.text = latest.mode
+        image(cover, latest.cover)
+        if (latest.cover.isBlank()) {
+            cover.isVisible = true
+            cover.setImageResource(listOf(R.drawable.author, R.drawable.narrator, R.drawable.immersive)[modes.indexOf(latest.mode)])
+        }
+        lifecycleScope.launch {
+            val number = vm.db.entries(latest.id, CHAPTER).first().lastOrNull()?.number ?: 0
+            if (vm.books.value.firstOrNull()?.id == latest.id)
+                info.text = if (number > 0) "${latest.mode} · Capítulo $number" else latest.mode
         }
     }
 
@@ -1106,6 +1209,7 @@ class MainActivity : ComponentActivity() {
         }
         form.fields.button("Atualizações") { updateOptions() }
         form.fields.button("Dados e armazenamento") { backupOptions() }
+        form.fields.button("Chave da API do Gemini") { form.dialog.dismiss(); geminiKey() }
         form.fields.button("Sobre") { read("IAParaHistorias", "Versão ${updates.version} · Biblioteca local e coautoria com IA") }
         val preference = form.field("Preferências de escrita", prefs.getString("writing", "").orEmpty(), 2)
         val reading = form.field("Tamanho da fonte (14 a 30)", prefs.getInt("font", 19).toString())

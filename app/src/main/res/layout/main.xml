@@ -9,8 +9,9 @@
         <ImageButton android:id="@+id/menu" style="@style/Icon" android:src="@drawable/settings" android:contentDescription="Ajustes"/>
     </LinearLayout>
     <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/line"/>
-    <ScrollView android:id="@+id/home" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
-        <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="wrap_content"
+    <ScrollView android:id="@+id/home" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true" android:background="@drawable/regnum_bg">
+        <LinearLayout android:id="@+id/choices" android:layout_width="match_parent" android:layout_height="match_parent"
             android:orientation="vertical" android:paddingVertical="24dp"/>
     </ScrollView>
     <HorizontalScrollView android:id="@+id/navigation" android:layout_width="match_parent"

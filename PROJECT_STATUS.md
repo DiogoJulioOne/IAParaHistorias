@@ -1,3 +1,25 @@
+# LibraVelle 4.0 · Fase 2B — Reformulação visual do Regnum Imaginationis (em andamento)
+
+Trabalho direto na `main` (sincronizada com o GitHub), sem commits/push. Guia: PDF `IAParaHistorias 4.0 — telas` (10 telas; esta etapa cobre a home do universo de histórias e os componentes reutilizáveis).
+
+## Implementado
+
+- **Nova home do Regnum** (`setupHome()` em `MainActivity.kt`): saudação "O que vamos criar hoje?", chips de modo Autor/Narrador/Imersivo (abrem a biblioteca filtrada, mesmo comportamento dos antigos painéis), seção "Continue sua aventura" com card da história mais recente (capa/modo, "Modo · Capítulo N" via consulta Room existente; estado vazio "Crie sua primeira história" → formulário de nova história), botão "Criar no Estúdio" (abre `editBook(null)`, o fluxo de criação existente) e barra de navegação inferior Início/Biblioteca/Estúdio/Ajustes ligada a destinos já existentes (`goHome()`/`library("")`/`editBook(null)`/`settings()`).
+- **Sistema de componentes reutilizáveis**: cores `regnum_*` definidas em `values/styles.xml` (Pergaminho) e `values-night/styles.xml` (Sombrio) — paleta cósmica roxa do mockup no tema escuro (`#241745` painéis, `#8B3EF0` ação, `#FFF5FF` texto) e equivalentes pergaminho no tema claro; drawables XML `regnum_bg` (gradiente de fundo), `regnum_chip`, `regnum_card`, `regnum_button`, `regnum_thumb` e ícones vetoriais `ic_nav_*`, todos resolvidos por tema via `@color`.
+- **Preservado**: motor narrativo, bancos, memória, Gemini, atualizador; tela inicial LibraVelle intacta; entrada "Chave da API do Gemini" movida para Configurações (botão "Conectar Gemini" removido da home).
+
+## Validação
+
+- `assembleDebug` e `assembleRelease` aprovados; testes unitários 32/32.
+- Sem validação visual/emulador (restrição do proprietário) e sem testes instrumentados nesta etapa.
+
+## Pendente
+
+- Demais telas do PDF (biblioteca, estúdio, ficha, capítulo, narrador, imersivo, universo, inspiração, ajustes) — fases posteriores.
+- Validação visual nos dois temas e em aparelho físico.
+
+---
+
 # LibraVelle 4.0 · Fase 2A — Tela inicial e seleção de universos
 
 Branch `fase-1a-4.0`. Nome oficial do aplicativo alterado para **LibraVelle** (`android:label` e título da home do universo de histórias). `applicationId`, namespaces, assinatura, repositório, bancos de dados e preferências preservados; `versionName`/`versionCode` inalterados.

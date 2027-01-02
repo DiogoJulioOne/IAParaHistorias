@@ -14,6 +14,17 @@
     <color name="muted">#bcb2a3</color>
     <color name="on_action">#221607</color>
     <color name="line">#504331</color>
+    <color name="regnum_bg_top">#361c66</color>
+    <color name="regnum_bg_bottom">#0f0827</color>
+    <color name="regnum_panel">#241745</color>
+    <color name="regnum_card">#281a4d</color>
+    <color name="regnum_stroke">#3a2a66</color>
+    <color name="regnum_text">#fff5ff</color>
+    <color name="regnum_muted">#b3a0de</color>
+    <color name="regnum_primary">#8b3ef0</color>
+    <color name="regnum_button_end">#b73fc4</color>
+    <color name="regnum_on_primary">#ffffff</color>
+    <color name="regnum_nav">#140d2e</color>
     <style name="Action" parent="android:style/Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">48dp</item>
